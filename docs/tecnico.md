@@ -192,6 +192,7 @@ Las que no tienen default son obligatorias.
 | Variable | Default |
 |---|---|
 | `PORT` | `3001` |
+| `BODY_SIZE_LIMIT` | `5mb` (el default de Express es 100 KB, que dejaba el import de Fravega en 413) |
 | `INTERNAL_API_KEY` | — (sin ella, los endpoints protegidos responden 401) |
 | `CATALOG_BACKFILL_CONCURRENCY` | `5` |
 | `CATALOG_REFRESH_CRON` | `0 2 * * 0` |

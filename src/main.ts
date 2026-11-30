@@ -1,12 +1,25 @@
 import 'dotenv/config';
 import { NestFactory } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { AppModule } from './app/modules/app.module';
 import { setupBullBoard } from './app/bull-board.setup';
 import { createDocsSiteRouter } from './app/drivers/docs/docs-site.router';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule);
+
+  // ─────────────────────────────
+  // Tamano maximo del body
+  // ─────────────────────────────
+  // El import de Fravega de products-api manda paginas de 100 productos con el
+  // JSON completo de cada uno, unos 400 KB por pagina. El limite por defecto de
+  // Express es 100 KB, asi que /marketplace-products/bulk respondia 413 y el
+  // import fallaba entero. Va antes de montar Bull Board y el sitio de docs
+  // para que el parser quede delante de todo lo que lee un body.
+  app.useBodyParser('json', {
+    limit: readOptional('BODY_SIZE_LIMIT') ?? '5mb',
+  });
 
   // ─────────────────────────────
   // Swagger
