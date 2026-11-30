@@ -121,6 +121,17 @@ El cliente reintenta hasta 4 veces, esperando 5 segundos, 5 y 20. Con dos excepc
 
 - **Ante un `429`** espera lo que indica el header `Retry-After` del proxy, no su backoff fijo. Reintentar a los 5 segundos cuando el proxy pide 60 solo vuelve a chocar y gasta cuota.
 - **Ante un `400` o un `404`** no reintenta: no cambian por reintentar.
+- **Ante un `200` con lista vacía** reintenta igual, porque es un fallo disfrazado. Está explicado abajo.
+
+### El proxy devuelve vacío sin avisar
+
+`GET /meli/products/bulk` responde **200 con `[]`** cuando no consigue el dato. Medido contra producción: entre el 20% y el 28% de las llamadas, sin ningún header que lo distinga de una respuesta legítima, y espaciar los pedidos no cambia la proporción, así que no lo provoca nuestro ritmo.
+
+Durante meses el webhook lo tomó como "ninguna de estas publicaciones existe": daba el job por exitoso, no actualizaba nada y no encolaba las órdenes de esas publicaciones. En los logs del droplet fueron **1.357.918 ids perdidos sobre 9.268.589, el 14,7%**, sin un solo error.
+
+Hoy un chunk que vuelve **entero vacío** se marca como fallido y el job reintenta. Una respuesta **parcial** no: ahí la ausencia de un id entre otros que sí volvieron puede ser una publicación que ya no existe, y reintentarla sería un loop que nunca avanza. Un chunk de 20 completamente vacío no tiene esa ambigüedad.
+
+El reintento está acotado por `attempts: 8` con backoff exponencial, así que algo que de verdad no exista se agota en unos diez minutos y queda visible en la cola de fallidos.
 
 El error del proxy se conserva con su status en `MeliApiError`, así que el reintento puede decidir. Antes todo se colapsaba a un `Error` genérico y el status se perdía.
 
@@ -159,6 +170,7 @@ Las que no tienen default son obligatorias.
 | `MELI_INTERNAL_API_KEY` | — |
 | `MELI_API_TIMEOUT` | `30000` |
 | `MELI_BULK_CHUNK_SIZE` | `20` |
+| `MELI_EMPTY_BULK_IS_FAILURE` | encendido (`false` vuelve al comportamiento viejo: un chunk vacío se daba por bueno) |
 | `MELI_RATE_LIMIT_FALLBACK_SECONDS` | `60` |
 | `MADRE_API_BASE_URL`, `MADRE_INTERNAL_API_KEY`, `MADRE_API_TIMEOUT` | — / — / `30000` |
 

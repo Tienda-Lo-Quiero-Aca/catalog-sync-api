@@ -61,6 +61,26 @@ export class ProcessMeliWebhookNotification {
     process.env.MELI_BULK_CHUNK_SIZE ?? 20,
   );
 
+  /**
+   * Un chunk que vuelve vacio se trata como fallo, no como "ninguna de estas
+   * publicaciones existe".
+   *
+   * El proxy devuelve 200 con [] cuando no consigue el dato: medido, entre el
+   * 20% y el 28% de las llamadas a /meli/products/bulk, y espaciar los pedidos
+   * no lo cambia, asi que no es nuestro ritmo. Como un [] se veia igual que una
+   * respuesta legitima, esos ids se daban por sincronizados y sus ordenes nunca
+   * se encolaban. En los logs del droplet eso fueron 1.357.918 ids perdidos
+   * sobre 9.268.589, el 14,7%, sin un solo error.
+   *
+   * El reintento esta acotado: el job se encola con attempts: 8 y backoff
+   * exponencial, asi que una publicacion que de verdad no exista se agota en
+   * unos 10 minutos y cae en la cola de fallidos, donde se puede ver.
+   *
+   * Se apaga con MELI_EMPTY_BULK_IS_FAILURE=false, sin deploy.
+   */
+  private static readonly EMPTY_BULK_IS_FAILURE =
+    (process.env.MELI_EMPTY_BULK_IS_FAILURE ?? 'true') !== 'false';
+
   private pending: PendingNotification[] = [];
   private timer: NodeJS.Timeout | null = null;
 
@@ -128,10 +148,14 @@ export class ProcessMeliWebhookNotification {
     const products: MeliBulkProduct[] = [];
 
     /**
-     * Ids cuya consulta fallo a nivel HTTP. Solo esos jobs se rechazan: un id
-     * que simplemente no vuelve en la respuesta no es un error reintentable
-     * (la publicacion puede no existir mas), y tratarlo como tal hacia que un
-     * lote entero se reintentara en loop sin avanzar nunca.
+     * Ids que hay que reintentar: los de una llamada que fallo a nivel HTTP y
+     * los de un chunk que volvio entero vacio.
+     *
+     * Una respuesta *parcial* sigue sin reintentarse. Ahi la ambiguedad es
+     * real: un id que no vuelve entre otros que si volvieron puede ser una
+     * publicacion que ya no existe, y reintentarlo seria el loop sin avanzar
+     * que esto evitaba desde el principio. Un chunk entero vacio no tiene esa
+     * ambiguedad: no son veinte publicaciones borradas a la vez.
      */
     const failedIds = new Set<string>();
     let lastError: unknown = null;
@@ -147,9 +171,24 @@ export class ProcessMeliWebhookNotification {
           { params: { ids: chunk.join(',') } },
         );
 
-        if (Array.isArray(chunkProducts)) {
+        if (Array.isArray(chunkProducts) && chunkProducts.length > 0) {
           products.push(...chunkProducts);
+          continue;
         }
+
+        if (!ProcessMeliWebhookNotification.EMPTY_BULK_IS_FAILURE) {
+          continue;
+        }
+
+        const emptyError = new Error(
+          `bulk devolvio vacio para ${chunk.length} ids (first=${chunk[0]})`,
+        );
+        lastError = emptyError;
+        chunk.forEach((itemId) => failedIds.add(itemId));
+        MeliWebhookLogger.error(
+          `bulk chunk empty ids=${chunk.length} first=${chunk[0]}`,
+          emptyError,
+        );
       } catch (error) {
         lastError = error;
         chunk.forEach((itemId) => failedIds.add(itemId));

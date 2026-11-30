@@ -97,6 +97,22 @@ curl -s -X POST "http://104.131.117.64:3001/internal/catalog-backfill/visits/ref
 
 El historial es solo de altas, así que los días sin medir quedan como un hueco y **no se recuperan**: Mercado Libre no da visitas con fecha retroactiva.
 
+### Faltan publicaciones actualizadas, u órdenes, y no hay errores
+
+El webhook pide las publicaciones al proxy de a 20. Cuando el proxy devuelve vacío, esos 20 quedan sin actualizar y sus órdenes sin encolar. Eso se mide:
+
+```bash
+grep -ho "synced batch items=[0-9]* products=[0-9]*" /root/.pm2/logs/catalog-sync-out*.log | awk -F'[= ]' '{n++; i+=$4; p+=$6; if($6<$4) bad++} END {printf "lotes=%d con_perdida=%d (%.1f%%)\nids_pedidos=%d devueltos=%d PERDIDOS=%d (%.1f%%)\n", n, bad, 100*bad/n, i, p, i-p, 100*(i-p)/i}'
+```
+
+Antes del arreglo eso daba 14,7% de ids perdidos. Ahora esos lotes se reintentan, así que lo que hay que mirar es si el porcentaje perdido bajó y si subieron los fallidos de `meli-webhooks`, que es lo esperable: son los que agotaron los 8 intentos.
+
+Si el reintento genera demasiada carga sobre el proxy, se vuelve atrás sin deploy:
+
+```bash
+echo "MELI_EMPTY_BULK_IS_FAILURE=false" >> /opt/catalog-sync-api/.env && pm2 restart catalog-sync
+```
+
 ### Hay que frenar las visitas ya
 
 Sin parar el webhook de precios:
