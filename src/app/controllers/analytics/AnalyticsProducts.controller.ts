@@ -1,4 +1,13 @@
-import { Controller, Get, Query, UseGuards } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  HttpException,
+  HttpStatus,
+  Query,
+  Res,
+  UseGuards,
+} from '@nestjs/common';
+import type { Response } from 'express';
 import { ApiOperation, ApiQuery, ApiSecurity, ApiTags } from '@nestjs/swagger';
 import { InternalApiKeyGuard } from 'src/app/guards/InternalApiKey.guard';
 import { AnalyticsService } from 'src/app/services/analytics/AnalyticsService';
@@ -231,5 +240,96 @@ export class AnalyticsProductsController {
   })
   performance(@Query() query: Record<string, string | undefined>) {
     return this.service.getProductPerformance(query);
+  }
+
+  // Una exportacion lee el filtro entero: mas de dos a la vez compiten por la
+  // misma base y ninguna termina antes.
+  private static activeExports = 0;
+  private static readonly MAX_ACTIVE_EXPORTS = 2;
+
+  @Get('performance/export')
+  @UseGuards(InternalApiKeyGuard)
+  @ApiSecurity('internal-api-key')
+  @ApiOperation({
+    summary:
+      'Todas las filas de un filtro de performance, sin paginar (NDJSON)',
+    description:
+      'Mismos filtros y orden que /analytics/products/performance, sin limit ni offset. ' +
+      'Responde NDJSON a medida que lee: primera linea {"meta":{"total":N}}, despues una ' +
+      'linea por producto y al final {"end":{"count":N}}. Si la ultima linea no es "end", ' +
+      'la respuesta se corto. fields (opcional, separados por coma) limita las columnas. ' +
+      'Requiere el header x-internal-api-key. Hasta 2 exportaciones a la vez.',
+  })
+  @ApiQuery({
+    name: 'fields',
+    required: false,
+    example: 'item_id,title,sku,price,available_quantity,permalink',
+  })
+  async performanceExport(
+    @Query() query: Record<string, string | undefined>,
+    @Res() res: Response,
+  ) {
+    if (
+      AnalyticsProductsController.activeExports >=
+      AnalyticsProductsController.MAX_ACTIVE_EXPORTS
+    ) {
+      throw new HttpException(
+        'Hay otras exportaciones en curso. Probá de nuevo en unos minutos.',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+    AnalyticsProductsController.activeExports += 1;
+    let closed = false;
+    res.on('close', () => {
+      closed = true;
+    });
+    const write = (line: string) =>
+      new Promise<void>((resolve) => {
+        if (res.write(line)) {
+          resolve();
+        } else {
+          res.once('drain', () => resolve());
+        }
+      });
+    try {
+      let started = false;
+      const count = await this.service.exportProductPerformance(
+        query,
+        async (total) => {
+          res.status(200);
+          res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+          res.setHeader('Cache-Control', 'no-store');
+          started = true;
+          await write(`${JSON.stringify({ meta: { total } })}\n`);
+        },
+        async (rows) => {
+          if (closed) {
+            return false;
+          }
+          await write(rows.map((row) => JSON.stringify(row)).join('\n') + '\n');
+          return !closed;
+        },
+      );
+      if (!closed) {
+        if (!started) {
+          res
+            .status(200)
+            .setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+        }
+        res.end(`${JSON.stringify({ end: { count } })}\n`);
+      }
+    } catch (error) {
+      if (!res.headersSent) {
+        const status = error instanceof HttpException ? error.getStatus() : 500;
+        const message =
+          error instanceof Error ? error.message : 'Error inesperado';
+        res.status(status).json({ statusCode: status, message });
+      } else {
+        // Ya se mandaron filas: se corta sin la linea "end" y el cliente lo detecta.
+        res.destroy(error instanceof Error ? error : undefined);
+      }
+    } finally {
+      AnalyticsProductsController.activeExports -= 1;
+    }
   }
 }

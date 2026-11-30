@@ -1286,9 +1286,13 @@ export class PostgresAnalyticsRepository implements IAnalyticsRepository {
     return result.rows[0];
   }
 
-  async getProductPerformance(
-    params: ProductPerformanceQuery,
-  ): Promise<unknown> {
+  /**
+   * Filtros, origen y orden de la consulta de performance. Lo comparten la
+   * consulta paginada y la exportacion completa, para que filtren igual.
+   */
+  private buildProductPerformanceSql(
+    params: Omit<ProductPerformanceQuery, 'limit' | 'offset'>,
+  ): { source: string; whereSql: string; orderSql: string; values: unknown[] } {
     const filters: string[] = [];
     const values: unknown[] = [];
 
@@ -1474,8 +1478,7 @@ export class PostgresAnalyticsRepository implements IAnalyticsRepository {
     };
     const sortColumn = sortColumns[params.sortBy];
     const sortOrder = params.sortOrder.toUpperCase();
-    const pageValues = [...values, params.limit, params.offset];
-    const productPerformanceSource = `
+    const source = `
       (
         SELECT
           pp.*,
@@ -1486,6 +1489,24 @@ export class PostgresAnalyticsRepository implements IAnalyticsRepository {
          AND i.item_id = pp.item_id
       ) product_performance
     `;
+    return {
+      source,
+      whereSql,
+      orderSql: `ORDER BY ${sortColumn} ${sortOrder} NULLS LAST, item_id ASC`,
+      values,
+    };
+  }
+
+  async getProductPerformance(
+    params: ProductPerformanceQuery,
+  ): Promise<unknown> {
+    const {
+      source: productPerformanceSource,
+      whereSql,
+      orderSql,
+      values,
+    } = this.buildProductPerformanceSql(params);
+    const pageValues = [...values, params.limit, params.offset];
 
     const [countResult, productsResult] = await Promise.all([
       this.pool.query(
@@ -1497,7 +1518,7 @@ export class PostgresAnalyticsRepository implements IAnalyticsRepository {
       SELECT *
       FROM ${productPerformanceSource}
       ${whereSql}
-      ORDER BY ${sortColumn} ${sortOrder} NULLS LAST, item_id ASC
+      ${orderSql}
       LIMIT $${pageValues.length - 1}
       OFFSET $${pageValues.length}
       `,
@@ -1523,6 +1544,64 @@ export class PostgresAnalyticsRepository implements IAnalyticsRepository {
       },
       products: productsResult.rows,
     };
+  }
+
+  /**
+   * Todas las filas de un filtro, en una sola consulta y en tandas, para la
+   * exportacion a Excel del panel. Paginar con OFFSET obligaba a filtrar y
+   * ordenar la tabla entera en cada pagina de 1.000: 176.000 filas eran 176
+   * consultas de 15-40 s. Aca se lee con un cursor y se entrega a medida que
+   * llega. onRows puede devolver false para cortar (cliente desconectado).
+   */
+  async streamProductPerformance(
+    params: Omit<ProductPerformanceQuery, 'limit' | 'offset'>,
+    columns: string[] | null,
+    onTotal: (total: number) => Promise<void>,
+    onRows: (rows: Record<string, unknown>[]) => Promise<boolean>,
+    batchSize = 2000,
+  ): Promise<number> {
+    const { source, whereSql, orderSql, values } =
+      this.buildProductPerformanceSql(params);
+    const selectSql = columns?.length
+      ? columns.map((column) => `"${column}"`).join(', ')
+      : '*';
+    const client = await this.pool.connect();
+    let sent = 0;
+    try {
+      await client.query('BEGIN READ ONLY');
+      await client.query("SET LOCAL statement_timeout = '15min'");
+      const countResult = await client.query<{ total: number }>(
+        `SELECT COUNT(*)::int AS total FROM ${source} ${whereSql}`,
+        values,
+      );
+      await onTotal(countResult.rows[0].total);
+      await client.query(
+        `DECLARE product_export NO SCROLL CURSOR FOR
+         SELECT ${selectSql} FROM ${source} ${whereSql} ${orderSql}`,
+        values,
+      );
+      for (;;) {
+        const batch = await client.query<Record<string, unknown>>(
+          `FETCH ${Math.max(Math.floor(batchSize), 1)} FROM product_export`,
+        );
+        if (!batch.rows.length) {
+          break;
+        }
+        sent += batch.rows.length;
+        const keepGoing = await onRows(batch.rows);
+        if (!keepGoing) {
+          break;
+        }
+      }
+      await client.query('CLOSE product_export');
+      await client.query('COMMIT');
+      return sent;
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 
   private buildDateRange(params: AnalyticsDateRange): {
