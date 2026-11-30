@@ -164,6 +164,13 @@ export interface IAnalyticsRepository {
   getCatalogAge(): Promise<unknown>;
   getMissingData(): Promise<unknown>;
   getProductPerformance(params: ProductPerformanceQuery): Promise<unknown>;
+  streamProductPerformance(
+    params: Omit<ProductPerformanceQuery, 'limit' | 'offset'>,
+    columns: string[] | null,
+    onTotal: (total: number) => Promise<void>,
+    onRows: (rows: Record<string, unknown>[]) => Promise<boolean>,
+    batchSize?: number,
+  ): Promise<number>;
   getProductsLookup(params: ProductLookupQuery): Promise<unknown>;
   getProductsBySku(params: ProductsBySkuQuery): Promise<unknown>;
   getProductsVisitsBulk(params: ProductVisitsBulkQuery): Promise<unknown>;

@@ -347,6 +347,89 @@ export class AnalyticsService {
   }
 
   getProductPerformance(params: { [key: string]: string | undefined }) {
+    return this.analyticsRepository.getProductPerformance(
+      this.buildProductPerformanceQuery(params),
+    );
+  }
+
+  /** Columnas que se pueden pedir en la exportacion completa. */
+  static readonly PRODUCT_EXPORT_COLUMNS = [
+    'seller_id',
+    'item_id',
+    'title',
+    'sku',
+    'brand',
+    'category_id',
+    'domain_id',
+    'status',
+    'condition',
+    'price',
+    'currency_id',
+    'stock',
+    'available_quantity',
+    'catalog_sold_quantity',
+    'date_created',
+    'last_updated',
+    'last_synced_at',
+    'permalink',
+    'thumbnail',
+    'total_visits',
+    'visits_captured_at',
+    'orders_count',
+    'units_sold',
+    'revenue',
+    'avg_unit_price',
+    'avg_ticket',
+    'first_order_date',
+    'last_order_date',
+    'days_to_first_order',
+    'order_conversion_rate',
+    'unit_conversion_rate',
+    'listing_type_id',
+  ];
+
+  /**
+   * Todas las filas del filtro, sin paginar: mismos filtros y orden que
+   * /analytics/products/performance. fields limita las columnas.
+   */
+  exportProductPerformance(
+    params: { [key: string]: string | undefined },
+    onTotal: (total: number) => Promise<void>,
+    onRows: (rows: Record<string, unknown>[]) => Promise<boolean>,
+  ) {
+    const query = this.buildProductPerformanceQuery({
+      ...params,
+      limit: undefined,
+      offset: undefined,
+    });
+    const filters: Omit<ProductPerformanceQuery, 'limit' | 'offset'> = {
+      ...query,
+    };
+    delete (filters as Partial<ProductPerformanceQuery>).limit;
+    delete (filters as Partial<ProductPerformanceQuery>).offset;
+    const requested = this.parseList(params.fields) ?? [];
+    const allowed = AnalyticsService.PRODUCT_EXPORT_COLUMNS;
+    const unknown = requested.filter((column) => !allowed.includes(column));
+    if (unknown.length) {
+      throw new BadRequestException(
+        `fields no reconoce: ${unknown.join(', ')}`,
+      );
+    }
+    // item_id siempre viaja: sin el no se puede reconciliar una fila.
+    const columns = requested.length
+      ? Array.from(new Set(['item_id', ...requested]))
+      : null;
+    return this.analyticsRepository.streamProductPerformance(
+      filters,
+      columns,
+      onTotal,
+      onRows,
+    );
+  }
+
+  private buildProductPerformanceQuery(params: {
+    [key: string]: string | undefined;
+  }): ProductPerformanceQuery {
     const query: ProductPerformanceQuery = {
       limit: this.parseNumber(params.limit, 'limit', {
         defaultValue: 100,
@@ -465,7 +548,7 @@ export class AnalyticsService {
     this.validateRange(query, 'orderConversionRate');
     this.validateRange(query, 'unitConversionRate');
 
-    return this.analyticsRepository.getProductPerformance(query);
+    return query;
   }
 
   private parseText(value?: string): string | undefined {
