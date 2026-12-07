@@ -238,6 +238,6 @@ npm run docs:preview    # el sitio en http://localhost:4310/docs
 
 - **El techo de visitas es de Mercado Libre**, unas 300 mediciones por minuto, y no se puede subir desde acá. Está explicado en [Visitas](visitas.md).
 - **El lint tiene errores preexistentes** en los `case` de un `switch` y en un `unknown | null`. No vienen de cambios recientes.
-- **Redis está con política `allkeys-lru`.** Mientras siga así puede borrar llaves solo bajo presión de memoria, que es exactamente lo que detuvo la recolección en noviembre. Debería ser `noeviction`.
+- **Redis está con política `noeviction`.** Ya no borra llaves solo, pero al llenarse rechaza toda escritura y la cola queda trancada sin poder destrabarse: BullMQ necesita escribir para terminar un job. Pasó el 5/12/2026. Está en [Operación](operacion.md). El `CONFIG` del Redis gestionado está deshabilitado, así que la política y `maxmemory` solo se ven desde el panel de DigitalOcean.
 - **La vista materializada se refresca cada 30 minutos**, así que `performance` no sirve para precio ni estado al día.
 - **Los logs no tienen marca de tiempo propia**, se apoyan en la de PM2. Eso complicó dos diagnósticos.

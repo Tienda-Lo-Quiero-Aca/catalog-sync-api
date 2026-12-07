@@ -147,16 +147,42 @@ Ojo con una trampa: los jobs completados se borran al terminar, así que el cont
 
 ### Redis se llena
 
-Es la causa raíz de dos incidentes. El Redis gestionado está con política **`allkeys-lru`**, que borra las llaves menos usadas cuando se llena, y eso incluye llaves de BullMQ.
+Es la causa raíz de tres incidentes. La política **ya es `noeviction`**: Redis no borra llaves por su cuenta, así que al llegar al límite **rechaza toda escritura** en lugar de perder datos en silencio.
 
 ```bash
 # desde el droplet, con las credenciales del .env
 redis-cli --tls -h <host> -p <port> --user default -a <password> INFO memory
 ```
 
-Lo que hay que mirar: `used_memory` contra `maxmemory`, y `evicted_keys` en `INFO stats`.
+Lo que hay que mirar: `used_memory` contra `maxmemory`, y `evicted_keys` en `INFO stats`. Con `noeviction`, `evicted_keys` siempre es 0: no sirve como señal. La señal es `used_memory` pegado a `maxmemory`.
 
-El arreglo de fondo es pasar la política a `noeviction` desde el panel de DigitalOcean, en Databases → el Redis → Settings. **Hacerlo cuando haya margen de memoria**: con el Redis lleno, `noeviction` hace que las escrituras fallen con error en vez de perderse en silencio. Mejor que perder datos, pero rompe la ingesta.
+`CONFIG` está deshabilitado en el Redis gestionado de DigitalOcean (`ERR unknown command 'config'`), así que ni la política ni `maxmemory` se pueden ver o cambiar desde el cliente. Van por el panel, en Databases → el Redis → Settings.
+
+### Redis al 100% y la cola congelada
+
+El modo de falla de `noeviction`, y no se destraba solo. Pasó el 5/12/2026.
+
+Síntoma: el conteo de `waiting` es **idéntico** tomado dos veces separadas por un minuto, la memoria no se mueve, y hay jobs clavados en `active`.
+
+Por qué se tranca: BullMQ necesita **escribir** para terminar un job (sacarlo de `active`, borrar su hash). Si toda escritura se rechaza, los workers no pueden completar nada, la memoria nunca se libera y las escrituras siguen fallando. Ninguna llave de BullMQ tiene TTL, así que tampoco vence nada por su cuenta.
+
+Para confirmarlo rápido, de más barato a más caro:
+
+```bash
+# ¿Está al límite? used_memory vs maxmemory
+redis-cli ... INFO memory
+# ¿Está congelada? El mismo número dos veces = trancada
+redis-cli ... LLEN bull:meli-webhooks:wait
+# ¿Desde cuándo no entra nada? El frente de la lista es lo más nuevo
+redis-cli ... LRANGE bull:meli-webhooks:wait 0 0
+```
+
+Dos salidas:
+
+1. **Agrandar el plan** desde el panel de DigitalOcean. No borra nada, pero drenar lleva su tiempo: a unos 600 jobs por minuto, un millón de jobs es más de un día.
+2. **Borrar el backlog.** `DEL` y `UNLINK` **sí** se permiten con el Redis lleno, porque liberan memoria: es lo que hace posible recuperarse sin agrandar. Hay que borrar la lista **y** los hashes de los jobs (`bull:<cola>:<id>`), que es donde está la memoria de verdad; borrar solo la lista los deja huérfanos. Las notificaciones perdidas se recuperan con un backfill del catálogo, no replicándolas: su contenido es "el item X cambió" y el estado real está en la API de Meli.
+
+Mientras está trancado **no entra ninguna notificación nueva**, así que al destrabar hace falta un backfill que cubra la ventana caída.
 
 ### Mercado Libre devuelve 429
 

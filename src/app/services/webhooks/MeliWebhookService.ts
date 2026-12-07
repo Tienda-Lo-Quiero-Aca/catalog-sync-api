@@ -5,6 +5,7 @@ import {
   MeliWebhookQueue,
 } from 'src/app/drivers/repositories/processBull/webhooks/MeliWebhook.queue';
 import { MeliWebhookLogger } from 'src/app/drivers/repositories/processBull/webhooks/MeliWebhook.logger';
+import { MELI_REFETCH_TOPICS } from 'src/core/entitis/mercadolibre-api/MeliWebhookTopics';
 
 import { QUEUE_RETENTION } from 'src/app/drivers/repositories/processBull/queue.retention';
 @Injectable()
@@ -12,6 +13,23 @@ export class MeliWebhookService {
   async enqueueNotification(body: Record<string, unknown>) {
     const topic = this.getRequiredString(body.topic, 'topic');
     const resource = this.getRequiredString(body.resource, 'resource');
+
+    /**
+     * Los topics que no releen el producto se descartan antes de tocar Redis.
+     * Encolarlos para que el worker los tire costaba memoria y rendimiento de
+     * la cola: en el incidente del 5/12/2026 eran el 32% de los 4,09 millones
+     * de jobs en espera. No se loguean uno por uno a proposito; el 44 GB de
+     * logs de noviembre vino de escribir una linea por notificacion.
+     *
+     * Se responde 200 igual: con cualquier otra cosa Meli reintenta la
+     * notificacion y el descarte se repetiria.
+     */
+    if (!MELI_REFETCH_TOPICS.has(topic)) {
+      return {
+        status: 'ignored',
+        topic,
+      };
+    }
 
     const payload: MeliWebhookPayload = {
       topic,
