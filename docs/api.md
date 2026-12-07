@@ -259,7 +259,7 @@ curl -s -X POST "$BASE/internal/catalog-backfill/items/resync" \
 
 ### Pasada de visitas a pedido
 
-`POST /internal/catalog-backfill/visits/refresh`
+🔒 `POST /internal/catalog-backfill/visits/refresh`
 
 Sin `staleAfterDays` usa los vencimientos por grupo, igual que la pasada diaria. Pasando `staleAfterDays` usa ese umbral plano para todas, que sirve para una recuperación puntual.
 
@@ -272,12 +272,12 @@ Sin `staleAfterDays` usa los vencimientos por grupo, igual que la pasada diaria.
 
 | Endpoint | Qué hace |
 |---|---|
-| `POST /internal/catalog-backfill/start` | Carga masiva completa: recorre el catálogo, trae detalles y opcionalmente órdenes y visitas. Campos: `limit` (1-100), `detailChunkSize` (1-20), `maxPages`, `maxItems`, `includeOrders`, `includeVisits`. |
-| `POST /internal/catalog-backfill/details/resume-missing` | Encola el detalle de las publicaciones que no lo tienen. |
-| `POST /internal/catalog-backfill/orders/resume` | Encola órdenes de publicaciones con ventas. `orderPageLimit` entre 1 y 100. |
-| `POST /internal/catalog-backfill/visits/resume-missing` | Encola visitas de las publicaciones que nunca se midieron. |
-| `POST /internal/catalog-backfill/items/scan-page` | Trae una página del catálogo de Mercado Libre, con cursor. `limit` entre 1 y 100. |
-| `POST /internal/catalog-backfill/items/details-by-ids` | Trae el detalle de los MLA indicados y lo guarda. |
+| 🔒 `POST /internal/catalog-backfill/start` | Carga masiva completa: recorre el catálogo, trae detalles y opcionalmente órdenes y visitas. Campos: `limit` (1-100, default 50), `detailChunkSize` (1-20, default 20), `maxPages`, `maxItems`, `includeOrders`, `includeVisits`. |
+| 🔒 `POST /internal/catalog-backfill/details/resume-missing` | Encola el detalle de las publicaciones que no lo tienen. |
+| 🔒 `POST /internal/catalog-backfill/orders/resume` | Encola órdenes de publicaciones con ventas. `orderPageLimit` entre 1 y 100. |
+| 🔒 `POST /internal/catalog-backfill/visits/resume-missing` | Encola visitas de las publicaciones que nunca se midieron. |
+| 🔒 `POST /internal/catalog-backfill/items/scan-page` | Trae una página del catálogo de Mercado Libre, con cursor. `limit` entre 1 y 100. |
+| 🔒 `POST /internal/catalog-backfill/items/details-by-ids` | Trae el detalle de los MLA indicados y lo guarda. |
 | `GET /internal/catalog-backfill/audit/today` | Conteos del día para auditar que el webhook está escribiendo. Parámetros `date` (`YYYY-MM-DD`), `timezone`, `recentLimit` (1-500). |
 | `GET /internal/catalog-backfill/audit/updated-count` | Cuántas publicaciones se sincronizaron en una fecha. |
 

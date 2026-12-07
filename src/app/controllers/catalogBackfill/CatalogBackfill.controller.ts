@@ -58,6 +58,8 @@ export class CatalogBackfillController {
   constructor(private readonly service: CatalogBackfillService) {}
 
   @Post('start')
+  @UseGuards(InternalApiKeyGuard)
+  @ApiSecurity('internal-api-key')
   @ApiOperation({
     summary: 'Encola la carga masiva de catálogo, detalles, órdenes y visitas',
   })
@@ -76,6 +78,8 @@ export class CatalogBackfillController {
   }
 
   @Post('details/resume-missing')
+  @UseGuards(InternalApiKeyGuard)
+  @ApiSecurity('internal-api-key')
   @ApiOperation({
     summary:
       'Encola detalles para MLAs que ya estan en Postgres pero no tienen detalle',
@@ -99,6 +103,8 @@ export class CatalogBackfillController {
   }
 
   @Post('orders/resume')
+  @UseGuards(InternalApiKeyGuard)
+  @ApiSecurity('internal-api-key')
   @ApiOperation({
     summary: 'Encola ordenes para productos sincronizados con ventas',
   })
@@ -117,6 +123,8 @@ export class CatalogBackfillController {
   }
 
   @Post('visits/resume-missing')
+  @UseGuards(InternalApiKeyGuard)
+  @ApiSecurity('internal-api-key')
   @ApiOperation({
     summary:
       'Encola visitas para productos sincronizados sin visitas guardadas',
@@ -133,6 +141,8 @@ export class CatalogBackfillController {
   }
 
   @Post('visits/refresh')
+  @UseGuards(InternalApiKeyGuard)
+  @ApiSecurity('internal-api-key')
   @ApiOperation({
     summary: 'Encola visitas faltantes o vencidas por antiguedad',
     description:
@@ -187,6 +197,8 @@ export class CatalogBackfillController {
   }
 
   @Post('items/scan-page')
+  @UseGuards(InternalApiKeyGuard)
+  @ApiSecurity('internal-api-key')
   @ApiOperation({
     summary:
       'Trae una página de MLAs desde Meli y los guarda como pending_detail',
@@ -235,6 +247,8 @@ export class CatalogBackfillController {
   }
 
   @Post('items/details-by-ids')
+  @UseGuards(InternalApiKeyGuard)
+  @ApiSecurity('internal-api-key')
   @ApiOperation({
     summary: 'Trae detalles bulk de MLAs y los guarda en Postgres',
   })

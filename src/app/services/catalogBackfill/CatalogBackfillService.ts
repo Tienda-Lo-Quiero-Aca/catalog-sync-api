@@ -22,6 +22,13 @@ type ScanProductsResponse = {
   };
 };
 
+/**
+ * Tope de MLAs por lote de detalle. Es el maximo que acepta
+ * `GET /meli/products/bulk` de Meli (ver MELI_BULK_CHUNK_SIZE), asi que
+ * tambien sirve de default: pedir de a 20 es lo mas eficiente posible.
+ */
+export const MAX_DETAIL_CHUNK_SIZE = 20;
+
 @Injectable()
 export class CatalogBackfillService {
   constructor(
@@ -42,14 +49,16 @@ export class CatalogBackfillService {
   }) {
     const runId = `catalog-backfill-${Date.now()}`;
     const limit = params.limit ?? 50;
-    const detailChunkSize = params.detailChunkSize ?? 50;
+    const detailChunkSize = params.detailChunkSize ?? MAX_DETAIL_CHUNK_SIZE;
 
     if (limit <= 0 || limit > 100) {
       throw new BadRequestException('limit must be between 1 and 100');
     }
 
-    if (detailChunkSize <= 0 || detailChunkSize > 20) {
-      throw new BadRequestException('detailChunkSize must be between 1 and 20');
+    if (detailChunkSize <= 0 || detailChunkSize > MAX_DETAIL_CHUNK_SIZE) {
+      throw new BadRequestException(
+        `detailChunkSize must be between 1 and ${MAX_DETAIL_CHUNK_SIZE}`,
+      );
     }
 
     const job = await CatalogBackfillQueue.add(
@@ -96,12 +105,14 @@ export class CatalogBackfillService {
     includeVisits?: boolean;
   }) {
     const runId = `catalog-details-resume-${Date.now()}`;
-    const detailChunkSize = params.detailChunkSize ?? 50;
+    const detailChunkSize = params.detailChunkSize ?? MAX_DETAIL_CHUNK_SIZE;
 
     this.validateOptionalLimit(params.limit);
 
-    if (detailChunkSize <= 0 || detailChunkSize > 20) {
-      throw new BadRequestException('detailChunkSize must be between 1 and 20');
+    if (detailChunkSize <= 0 || detailChunkSize > MAX_DETAIL_CHUNK_SIZE) {
+      throw new BadRequestException(
+        `detailChunkSize must be between 1 and ${MAX_DETAIL_CHUNK_SIZE}`,
+      );
     }
 
     const items = await this.catalogRepository.findItemsMissingDetails(
