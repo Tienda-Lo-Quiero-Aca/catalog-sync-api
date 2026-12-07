@@ -12,6 +12,7 @@ import {
 import { MeliWebhookLogger } from 'src/app/drivers/repositories/processBull/webhooks/MeliWebhook.logger';
 
 import { QUEUE_RETENTION } from 'src/app/drivers/repositories/processBull/queue.retention';
+import { MELI_REFETCH_TOPICS } from 'src/core/entitis/mercadolibre-api/MeliWebhookTopics';
 type PendingNotification = {
   itemId: string;
   payload: MeliWebhookPayload;
@@ -28,19 +29,6 @@ export class ProcessMeliWebhookNotification {
     @Inject('IUpsertMeliCatalogRepository')
     private readonly catalogRepository: IUpsertMeliCatalogRepository,
   ) {}
-
-  /**
-   * Topics que representan un cambio real sobre la publicacion y obligan a
-   * releer el producto. `items_prices` y `public_offers` son los que llegan
-   * cuando cambia el precio de lista o entra/sale una promocion.
-   * `price_suggestion` y `public_candidates` quedan afuera a proposito: son
-   * sugerencias e invitaciones, no cambios efectivos.
-   */
-  private static readonly REFETCH_TOPICS = new Set([
-    'items',
-    'items_prices',
-    'public_offers',
-  ]);
 
   /** /meli/products/bulk acepta hasta 100 ids por llamada. */
   private static readonly BATCH_SIZE = Number(
@@ -85,7 +73,7 @@ export class ProcessMeliWebhookNotification {
   private timer: NodeJS.Timeout | null = null;
 
   async execute(payload: MeliWebhookPayload): Promise<void> {
-    if (ProcessMeliWebhookNotification.REFETCH_TOPICS.has(payload.topic)) {
+    if (MELI_REFETCH_TOPICS.has(payload.topic)) {
       await this.processItemNotification(payload);
       return;
     }
