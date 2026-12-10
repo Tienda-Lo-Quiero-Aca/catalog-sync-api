@@ -1,0 +1,86 @@
+import { toClassicPriceChange, UpsertedItemRow } from './ClassicPriceChange';
+
+/** Una clasica cuyo precio acaba de cambiar; cada test pisa lo que le importa. */
+const row = (overrides: Partial<UpsertedItemRow> = {}): UpsertedItemRow => ({
+  seller_id: '1757836744',
+  item_id: 'MLA123',
+  listing_type_id: 'gold_special',
+  price: '1000.50',
+  original_price: null,
+  seller_sku: 'SKU-1',
+  seller_custom_field: 'CUSTOM-1',
+  price_changed: true,
+  original_price_changed: false,
+  ...overrides,
+});
+
+describe('toClassicPriceChange', () => {
+  it('arma el aviso con los numeros de Postgres convertidos y el seller_sku como sku', () => {
+    expect(toClassicPriceChange(row(), null)).toEqual({
+      change: {
+        itemId: 'MLA123',
+        price: 1000.5,
+        originalPrice: null,
+        sku: 'SKU-1',
+      },
+    });
+  });
+
+  it('avisa cuando solo cambia original_price (entrar o salir de promo)', () => {
+    const result = toClassicPriceChange(
+      row({
+        price_changed: false,
+        original_price_changed: true,
+        original_price: '1500',
+      }),
+      null,
+    );
+    expect(result).toMatchObject({ change: { originalPrice: 1500 } });
+  });
+
+  it('usa seller_custom_field si no hay seller_sku, igual que by-sku', () => {
+    expect(toClassicPriceChange(row({ seller_sku: null }), null)).toMatchObject(
+      { change: { sku: 'CUSTOM-1' } },
+    );
+  });
+
+  it('no avisa premiums ni publicaciones sin cambio de precio', () => {
+    expect(
+      toClassicPriceChange(row({ listing_type_id: 'gold_pro' }), null),
+    ).toEqual({ skipped: 'not-classic' });
+    expect(toClassicPriceChange(row({ price_changed: false }), null)).toEqual({
+      skipped: 'unchanged',
+    });
+  });
+
+  it('filtra por vendedor cuando se configura uno', () => {
+    expect(toClassicPriceChange(row(), 999)).toEqual({
+      skipped: 'other-seller',
+    });
+    expect('change' in toClassicPriceChange(row(), 1757836744)).toBe(true);
+  });
+
+  it('saltea lo que update-catalog-meli rechazaria con 400', () => {
+    expect(toClassicPriceChange(row({ price: null }), null)).toEqual({
+      skipped: 'invalid-price',
+    });
+    expect(toClassicPriceChange(row({ price: '0' }), null)).toEqual({
+      skipped: 'invalid-price',
+    });
+    expect(
+      toClassicPriceChange(
+        row({ seller_sku: '  ', seller_custom_field: null }),
+        null,
+      ),
+    ).toEqual({ skipped: 'missing-sku' });
+    expect(toClassicPriceChange(row({ item_id: 'abc' }), null)).toEqual({
+      skipped: 'invalid-item-id',
+    });
+  });
+
+  it('manda original_price en 0 como null para no hacer rebotar el lote', () => {
+    expect(
+      toClassicPriceChange(row({ original_price: '0' }), null),
+    ).toMatchObject({ change: { originalPrice: null } });
+  });
+});

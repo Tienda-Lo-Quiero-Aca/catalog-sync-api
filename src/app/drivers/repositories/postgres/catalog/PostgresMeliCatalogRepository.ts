@@ -9,6 +9,16 @@ import {
   VisitsRefreshTiers,
 } from 'src/core/adapters/postgres/catalog/IUpsertMeliCatalogRepository';
 import { POSTGRES_POOL } from 'src/app/modules/database/Database.module';
+import {
+  ClassicPriceChangesLogger,
+  enqueueClassicPriceChanges,
+} from 'src/app/drivers/repositories/processBull/classicPriceChanges/ClassicPriceChanges.queue';
+import { getUpdateCatalogMeliConfig } from 'src/core/drivers/update-catalog-meli/Config/UpdateCatalogMeliConfig';
+import {
+  ClassicPriceChange,
+  UpsertedItemRow,
+  toClassicPriceChange,
+} from 'src/core/entitis/update-catalog-meli/ClassicPriceChange';
 
 @Injectable()
 export class PostgresMeliCatalogRepository implements IUpsertMeliCatalogRepository {
@@ -384,11 +394,16 @@ export class PostgresMeliCatalogRepository implements IUpsertMeliCatalogReposito
 
     const client = await this.pool.connect();
 
+    // Por item_id: si la misma publicacion viene dos veces en el lote, vale
+    // la ultima fila guardada.
+    const savedRows = new Map<string, UpsertedItemRow>();
+
     try {
       await client.query('BEGIN');
 
       for (const product of products) {
-        await this.upsertProduct(client, product);
+        const row = await this.upsertProduct(client, product);
+        if (row) savedRows.set(row.item_id, row);
         await this.replaceAttributes(client, product);
         await this.replacePictures(client, product);
         await this.replaceVariations(client, product);
@@ -401,16 +416,50 @@ export class PostgresMeliCatalogRepository implements IUpsertMeliCatalogReposito
     } finally {
       client.release();
     }
+
+    // Recien despues del COMMIT: si se avisara antes, update-catalog-meli
+    // podria leer la clasica por by-sku con el precio viejo.
+    await this.notifyClassicPriceChanges([...savedRows.values()]);
+  }
+
+  private async notifyClassicPriceChanges(
+    rows: UpsertedItemRow[],
+  ): Promise<void> {
+    const config = getUpdateCatalogMeliConfig();
+    if (!config.enabled) return;
+
+    const changes: ClassicPriceChange[] = [];
+    for (const row of rows) {
+      const result = toClassicPriceChange(row, config.sellerId);
+      if ('change' in result) {
+        changes.push(result.change);
+      } else if (
+        result.skipped === 'invalid-price' ||
+        result.skipped === 'missing-sku' ||
+        result.skipped === 'invalid-item-id'
+      ) {
+        ClassicPriceChangesLogger.info(
+          `skipped item=${row.item_id} reason=${result.skipped}`,
+        );
+      }
+    }
+
+    if (!changes.length) return;
+
+    ClassicPriceChangesLogger.info(
+      `detected changes=${changes.length} saved=${rows.length}`,
+    );
+    await enqueueClassicPriceChanges(changes);
   }
 
   private async upsertProduct(
     client: PoolClient,
     product: MeliBulkProduct,
-  ): Promise<void> {
+  ): Promise<UpsertedItemRow | null> {
     const sellerId = this.getSellerId(product);
     const itemId = product.id;
 
-    await client.query(
+    const { rows } = await client.query<UpsertedItemRow>(
       `
       INSERT INTO meli_items (
         seller_id,
@@ -535,6 +584,21 @@ export class PostgresMeliCatalogRepository implements IUpsertMeliCatalogReposito
           THEN now()
           ELSE meli_items.original_price_updated_at
         END
+      -- Para el aviso a update-catalog-meli. RETURNING solo ve la fila nueva,
+      -- no la vieja: se sabe que el precio cambio porque el CASE de arriba
+      -- puso *_updated_at en now(), que es la hora de inicio de la
+      -- transaccion y no se mueve dentro de ella. En un alta quedan en NULL y
+      -- no se avisa.
+      RETURNING
+        seller_id,
+        item_id,
+        listing_type_id,
+        price,
+        original_price,
+        seller_sku,
+        seller_custom_field,
+        COALESCE(price_updated_at = now(), false) AS price_changed,
+        COALESCE(original_price_updated_at = now(), false) AS original_price_changed
       `,
       [
         sellerId,
@@ -644,6 +708,8 @@ export class PostgresMeliCatalogRepository implements IUpsertMeliCatalogReposito
         JSON.stringify(product),
       ],
     );
+
+    return rows[0] ?? null;
   }
 
   private async replaceAttributes(
