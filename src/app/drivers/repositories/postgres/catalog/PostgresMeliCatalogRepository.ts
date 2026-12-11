@@ -11,8 +11,8 @@ import {
 import { POSTGRES_POOL } from 'src/app/modules/database/Database.module';
 import {
   ClassicPriceChangesLogger,
-  enqueueClassicPriceChanges,
-} from 'src/app/drivers/repositories/processBull/classicPriceChanges/ClassicPriceChanges.queue';
+  notifyClassicPriceChanges,
+} from 'src/core/drivers/update-catalog-meli/ClassicPriceChangesNotifier';
 import { getUpdateCatalogMeliConfig } from 'src/core/drivers/update-catalog-meli/Config/UpdateCatalogMeliConfig';
 import {
   ClassicPriceChange,
@@ -419,10 +419,10 @@ export class PostgresMeliCatalogRepository implements IUpsertMeliCatalogReposito
 
     // Recien despues del COMMIT: si se avisara antes, update-catalog-meli
     // podria leer la clasica por by-sku con el precio viejo.
-    await this.notifyClassicPriceChanges([...savedRows.values()]);
+    await this.detectClassicPriceChanges([...savedRows.values()]);
   }
 
-  private async notifyClassicPriceChanges(
+  private async detectClassicPriceChanges(
     rows: UpsertedItemRow[],
   ): Promise<void> {
     const config = getUpdateCatalogMeliConfig();
@@ -449,7 +449,7 @@ export class PostgresMeliCatalogRepository implements IUpsertMeliCatalogReposito
     ClassicPriceChangesLogger.info(
       `detected changes=${changes.length} saved=${rows.length}`,
     );
-    await enqueueClassicPriceChanges(changes);
+    await notifyClassicPriceChanges(changes);
   }
 
   private async upsertProduct(

@@ -8,7 +8,6 @@ import { CatalogBackfillModule } from './catalogBackfill/CatalogBackfill.module'
 import { AnalyticsModule } from './analytics/Analytics.module';
 import { MeliCategoriesModule } from './categories/MeliCategories.Module';
 import { MarketplaceModule } from './marketplace/Marketplace.module';
-import { ClassicPriceChangesModule } from './classicPriceChanges/ClassicPriceChanges.module';
 @Module({
   imports: [
     ConfigModule.forRoot({
@@ -22,7 +21,6 @@ import { ClassicPriceChangesModule } from './classicPriceChanges/ClassicPriceCha
     AnalyticsModule,
     MeliCategoriesModule,
     MarketplaceModule,
-    ClassicPriceChangesModule,
   ],
 })
 export class AppModule {}
