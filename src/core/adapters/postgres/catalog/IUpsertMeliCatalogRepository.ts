@@ -125,8 +125,21 @@ export type VisitsRefreshTiers = {
   restStaleAfterDays: number;
 };
 
+export type UpsertProductsOptions = {
+  /**
+   * Items que se pidieron al proxy sin descripcion (includeDescription=false):
+   * conservan la que ya esta guardada en lugar de pisarla con null.
+   */
+  keepDescriptionFor?: ReadonlySet<string>;
+};
+
 export interface IUpsertMeliCatalogRepository {
-  upsertProducts(products: MeliBulkProduct[]): Promise<void>;
+  upsertProducts(
+    products: MeliBulkProduct[],
+    options?: UpsertProductsOptions,
+  ): Promise<void>;
+  /** De estos item ids, los que ya tienen descripcion guardada. */
+  findItemIdsWithDescription(itemIds: string[]): Promise<Set<string>>;
   findItemsBySkus(skus: string[]): Promise<
     {
       sellerId: number;
