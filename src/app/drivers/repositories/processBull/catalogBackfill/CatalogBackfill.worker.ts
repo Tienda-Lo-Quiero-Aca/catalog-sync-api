@@ -1,5 +1,6 @@
 import { Job, Worker } from 'bullmq';
 import { bullmqConnection } from 'src/app/drivers/redis/bullmq.connection';
+import { QUEUE_METRICS } from 'src/app/drivers/repositories/processBull/queue.metrics';
 import {
   CATALOG_BACKFILL_QUEUE_NAME,
   CatalogBackfillPayload,
@@ -14,6 +15,7 @@ export function startCatalogBackfillWorker(interactor: ProcessCatalogBackfill) {
     },
     {
       connection: bullmqConnection,
+      metrics: QUEUE_METRICS,
       // Jobs en paralelo. Desde que el lote de visitas usa el endpoint bulk,
       // cada job es un solo pedido HTTP de hasta 500 publicaciones, asi que
       // esto ya no multiplica la presion sobre el limite de tasa de Meli.
