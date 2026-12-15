@@ -11,6 +11,7 @@ import {
   CatalogBackfillVisitsPayload,
   CatalogBackfillVisitsChunkPayload,
 } from 'src/app/drivers/repositories/processBull/catalogBackfill/CatalogBackfill.queue';
+import { saveLastRun } from 'src/app/drivers/repositories/processBull/catalogBackfill/CatalogBackfill.runs';
 import type { IMeliHttpClient } from 'src/core/adapters/mercadolibre-api/http/IMeliHttpClient';
 import type {
   IUpsertMeliCatalogRepository,
@@ -139,6 +140,19 @@ export class ProcessCatalogBackfill {
     let sellerId: string | number | undefined;
     let page = 0;
     let processed = 0;
+    let detailChunks = 0;
+    let itemsTotal: number | null = null;
+    const startedAt = new Date().toISOString();
+    const saveRun = (scanFinishedAt: string | null) =>
+      saveLastRun({
+        runId: payload.runId,
+        startedAt,
+        scanFinishedAt,
+        itemsScanned: processed,
+        itemsTotal,
+        detailChunks,
+        detailChunkSize: payload.detailChunkSize,
+      });
 
     await this.logJob(
       job,
@@ -212,9 +226,11 @@ export class ProcessCatalogBackfill {
       }
 
       processed += pageItems.length;
+      detailChunks += chunks.length;
       page++;
       scrollId = response.scroll_id;
       const total = response.pagination?.total;
+      itemsTotal = total ?? itemsTotal;
       const reachedRequestedLimit =
         Boolean(payload.maxItems && processed >= payload.maxItems) ||
         Boolean(payload.maxPages && page >= payload.maxPages);
@@ -224,6 +240,7 @@ export class ProcessCatalogBackfill {
         processed,
         total,
       });
+      await saveRun(null);
 
       if (
         !reachedRequestedLimit &&
@@ -240,6 +257,7 @@ export class ProcessCatalogBackfill {
       if (payload.maxItems && processed >= payload.maxItems) break;
     }
 
+    await saveRun(new Date().toISOString());
     await this.logJob(
       job,
       `[scan] done run=${payload.runId} pages=${page} processed=${processed}`,
