@@ -148,15 +148,36 @@ export class ProcessMeliWebhookNotification {
     const failedIds = new Set<string>();
     let lastError: unknown = null;
 
+    /**
+     * La descripcion se pide solo para los items que todavia no la tienen
+     * guardada. Para el proxy es una llamada extra a Meli por item: 20 de las
+     * ~21 de cada chunk. Casi todo cambio de precio llega tambien como topic
+     * `items`, asi que filtrar por topic ahorraba ~1%; filtrar por "ya la
+     * tengo" ahorra casi todas. Las descripciones de items existentes se
+     * actualizan con el backfill, que las sigue pidiendo.
+     */
+    const withDescription = await this.findItemIdsWithDescription(itemIds);
+    const requests = [
+      ...this.chunk(
+        itemIds.filter((itemId) => !withDescription.has(itemId)),
+        ProcessMeliWebhookNotification.BULK_CHUNK_SIZE,
+      ).map((ids) => ({ ids, includeDescription: true })),
+      ...this.chunk(
+        itemIds.filter((itemId) => withDescription.has(itemId)),
+        ProcessMeliWebhookNotification.BULK_CHUNK_SIZE,
+      ).map((ids) => ({ ids, includeDescription: false })),
+    ];
+
     // El proxy no sostiene lotes grandes: el backfill ya pide de a 20.
-    for (const chunk of this.chunk(
-      itemIds,
-      ProcessMeliWebhookNotification.BULK_CHUNK_SIZE,
-    )) {
+    for (const { ids: chunk, includeDescription } of requests) {
       try {
         const chunkProducts = await this.meliHttpClient.get<MeliBulkProduct[]>(
           '/meli/products/bulk',
-          { params: { ids: chunk.join(',') } },
+          {
+            params: includeDescription
+              ? { ids: chunk.join(',') }
+              : { ids: chunk.join(','), includeDescription: 'false' },
+          },
         );
 
         if (Array.isArray(chunkProducts) && chunkProducts.length > 0) {
@@ -189,7 +210,9 @@ export class ProcessMeliWebhookNotification {
 
     try {
       if (products.length) {
-        await this.catalogRepository.upsertProducts(products);
+        await this.catalogRepository.upsertProducts(products, {
+          keepDescriptionFor: withDescription,
+        });
         await this.enqueueOrders(products, batch);
       }
 
@@ -213,6 +236,24 @@ export class ProcessMeliWebhookNotification {
       }
       entry.resolve();
     });
+  }
+
+  /**
+   * Si la consulta falla se piden todas las descripciones, como antes: es
+   * mas lento pero nunca pisa una descripcion con null.
+   */
+  private async findItemIdsWithDescription(
+    itemIds: string[],
+  ): Promise<Set<string>> {
+    try {
+      return await this.catalogRepository.findItemIdsWithDescription(itemIds);
+    } catch (error) {
+      MeliWebhookLogger.error(
+        `description lookup failed items=${itemIds.length}; fetching all descriptions`,
+        error,
+      );
+      return new Set();
+    }
   }
 
   private chunk<T>(items: T[], size: number): T[][] {

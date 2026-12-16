@@ -273,6 +273,30 @@ Sin clave, pensado para que lo consulte un monitor cada pocos minutos.
 | `interrupted` | **El importante.** Hace rato que no se mide **pero quedan lotes en la cola**: la pasada se cortó a mitad de camino. |
 | `stale: true` con `interrupted: false` | La pasada simplemente terminó. |
 
+### Estado en vivo
+
+🔒 `GET /internal/live-status`
+
+Qué está procesando la API ahora: la cola de webhooks, el backfill y la memoria de Redis. Es solo lectura y está pensado para una pantalla que se refresca cada 15 s: la respuesta se cachea 10 s.
+
+```bash
+curl -s -H "x-internal-api-key: $INTERNAL_API_KEY" "$BASE/internal/live-status"
+```
+
+| Campo | Cómo leerlo |
+|---|---|
+| `webhooks.paused` | La cola está pausada: lo que entra se acumula y no se aplica. |
+| `webhooks.incoming_per_minute` / `processed_per_minute` | Lo que entra contra lo que se procesa, promedio de los últimos 5 minutos. |
+| `webhooks.minutes_to_catch_up` | Minutos para ponerse al día. `null` si está pausada o si entra más de lo que sale. |
+| `backfill.waiting_by_kind` | La cola del backfill separada en scan, detalle, visitas y órdenes. `null` con más de 200.000 en espera. |
+| `backfill.run.status` | `scanning`, `syncing`, `finished` o `scan_failed`. |
+| `backfill.run.details.percent` | Avance de la última corrida. Durante el scan, el total es una estimación. |
+| `backfill.run.estimated_finish_at` | Cuenta todo lo que está delante del último lote, también las visitas. `null` mientras dura el scan. |
+| `active_jobs`, `recent_failures` | Hasta 10 de cada uno, en las dos colas. |
+| `completed_by_hour` | Terminados por hora en las últimas 24 h, en las dos colas. |
+
+`processed_per_minute` es `null` hasta que la cola termina sus primeros trabajos después del deploy que agregó la medición.
+
 ### Resincronizar ya mismo, por MLA o SKU
 
 🔒 `POST /internal/catalog-backfill/items/resync`

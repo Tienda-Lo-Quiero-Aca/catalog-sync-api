@@ -9,6 +9,7 @@ import { AnalyticsModule } from './analytics/Analytics.module';
 import { MeliCategoriesModule } from './categories/MeliCategories.Module';
 import { MarketplaceModule } from './marketplace/Marketplace.module';
 import { UpdateCatalogVariablesModule } from './updateCatalogVariables/UpdateCatalogVariables.module';
+import { LiveStatusModule } from './liveStatus/LiveStatus.module';
 
 @Module({
   imports: [
@@ -24,6 +25,7 @@ import { UpdateCatalogVariablesModule } from './updateCatalogVariables/UpdateCat
     MeliCategoriesModule,
     MarketplaceModule,
     UpdateCatalogVariablesModule,
+    LiveStatusModule,
   ],
 })
 export class AppModule {}

@@ -6,6 +6,7 @@ import {
   MeliWebhookJobs,
   MeliWebhookPayload,
 } from './MeliWebhook.queue';
+import { QUEUE_METRICS } from 'src/app/drivers/repositories/processBull/queue.metrics';
 import { MeliWebhookLogger } from './MeliWebhook.logger';
 
 export function startMeliWebhookWorker(
@@ -26,6 +27,7 @@ export function startMeliWebhookWorker(
     },
     {
       connection: bullmqConnection,
+      metrics: QUEUE_METRICS,
       // Alta a proposito: cada job solo deja su MLA en el lote del interactor
       // y espera. Sin suficientes jobs en vuelo el lote nunca se llena y se
       // vuelve a pedir de a uno. Tiene que superar MELI_WEBHOOK_BATCH_SIZE.

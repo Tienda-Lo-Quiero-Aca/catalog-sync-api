@@ -22,10 +22,9 @@ jest.mock(
   }),
 );
 
-jest.mock(
-  'src/app/drivers/repositories/processBull/queue.retention',
-  () => ({ QUEUE_RETENTION: { removeOnFail: false } }),
-);
+jest.mock('src/app/drivers/repositories/processBull/queue.retention', () => ({
+  QUEUE_RETENTION: { removeOnFail: false },
+}));
 
 jest.mock(
   'src/app/drivers/repositories/processBull/webhooks/MeliWebhook.logger',
@@ -51,20 +50,31 @@ const notification = (itemId: string) =>
  * Arma el interactor con un cliente HTTP que responde por chunk segun el mapa
  * que se le pasa, indexado por el primer id del chunk.
  */
-function build(responses: Record<string, Product[] | Error>) {
+function build(
+  responses: Record<string, Product[] | Error>,
+  withDescription: string[] | Error = [],
+) {
   const upserted: Product[] = [];
   const httpClient = {
-    get: jest.fn(async (_path: string, config?: { params?: { ids: string } }) => {
-      const ids = (config?.params?.ids ?? '').split(',');
-      const answer = responses[ids[0]];
-      if (answer instanceof Error) throw answer;
-      return answer ?? [];
-    }),
+    get: jest.fn(
+      async (_path: string, config?: { params?: { ids: string } }) => {
+        const ids = (config?.params?.ids ?? '').split(',');
+        const answer = responses[ids[0]];
+        if (answer instanceof Error) throw answer;
+        return answer ?? [];
+      },
+    ),
   };
   const repository = {
-    upsertProducts: jest.fn(async (products: Product[]) => {
-      upserted.push(...products);
+    // El segundo argumento son las opciones del upsert (keepDescriptionFor)
+    upsertProducts: jest.fn(async (...args: [Product[], unknown?]) => {
+      upserted.push(...args[0]);
     }),
+    findItemIdsWithDescription: jest.fn(() =>
+      withDescription instanceof Error
+        ? Promise.reject(withDescription)
+        : Promise.resolve(new Set(withDescription)),
+    ),
   };
 
   const interactor = new ProcessMeliWebhookNotification(
@@ -143,5 +153,73 @@ describe('ProcessMeliWebhookNotification · respuesta vacia del bulk', () => {
       'rejected',
     ]);
     expect(repository.upsertProducts).not.toHaveBeenCalled();
+  });
+});
+
+describe('ProcessMeliWebhookNotification · descripcion solo para items nuevos', () => {
+  const ids = ['MLA1', 'MLA2', 'MLA3', 'MLA4'];
+  const all = {
+    MLA1: [{ id: 'MLA1' }, { id: 'MLA2' }],
+    MLA3: [{ id: 'MLA3' }, { id: 'MLA4' }],
+    MLA2: [{ id: 'MLA2' }, { id: 'MLA4' }],
+  };
+  const requests = (httpClient: { get: jest.Mock }) =>
+    httpClient.get.mock.calls.map(
+      ([, config]) => (config as { params: Record<string, string> }).params,
+    );
+
+  it('pide sin descripcion los items que ya la tienen guardada', async () => {
+    const { interactor, httpClient } = build(all, ['MLA2', 'MLA4']);
+
+    await run(interactor, ids);
+
+    expect(requests(httpClient)).toEqual([
+      { ids: 'MLA1,MLA3' },
+      { ids: 'MLA2,MLA4', includeDescription: 'false' },
+    ]);
+  });
+
+  it('le dice al upsert que conserve la descripcion de esos items', async () => {
+    const { interactor, repository } = build(all, ['MLA2', 'MLA4']);
+
+    await run(interactor, ids);
+
+    const options = repository.upsertProducts.mock.calls[0][1] as {
+      keepDescriptionFor: Set<string>;
+    };
+    expect([...options.keepDescriptionFor]).toEqual(['MLA2', 'MLA4']);
+  });
+
+  it('si ninguno la tiene, los pide todos con descripcion como antes', async () => {
+    const { interactor, httpClient } = build(all, []);
+
+    await run(interactor, ids);
+
+    expect(requests(httpClient)).toEqual([
+      { ids: 'MLA1,MLA2' },
+      { ids: 'MLA3,MLA4' },
+    ]);
+  });
+
+  it('si la consulta falla, pide todas las descripciones y no conserva nada', async () => {
+    const { interactor, httpClient, repository } = build(
+      all,
+      new Error('pool timeout'),
+    );
+
+    expect(await run(interactor, ids)).toEqual([
+      'fulfilled',
+      'fulfilled',
+      'fulfilled',
+      'fulfilled',
+    ]);
+    expect(requests(httpClient)).toEqual([
+      { ids: 'MLA1,MLA2' },
+      { ids: 'MLA3,MLA4' },
+    ]);
+    const options = repository.upsertProducts.mock.calls[0][1] as {
+      keepDescriptionFor: Set<string>;
+    };
+    expect(options.keepDescriptionFor.size).toBe(0);
   });
 });

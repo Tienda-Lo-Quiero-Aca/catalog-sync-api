@@ -7,6 +7,7 @@ import {
   MeliBulkProductAttribute,
   MeliBulkProductVariation,
   VisitsRefreshTiers,
+  UpsertProductsOptions,
 } from 'src/core/adapters/postgres/catalog/IUpsertMeliCatalogRepository';
 import { POSTGRES_POOL } from 'src/app/modules/database/Database.module';
 import {
@@ -391,7 +392,10 @@ export class PostgresMeliCatalogRepository implements IUpsertMeliCatalogReposito
     };
   }
 
-  async upsertProducts(products: MeliBulkProduct[]): Promise<void> {
+  async upsertProducts(
+    products: MeliBulkProduct[],
+    options: UpsertProductsOptions = {},
+  ): Promise<void> {
     if (!products.length) return;
 
     const client = await this.pool.connect();
@@ -406,7 +410,11 @@ export class PostgresMeliCatalogRepository implements IUpsertMeliCatalogReposito
       const previous = await this.readPreviousStates(client, products);
 
       for (const product of products) {
-        const returned = await this.upsertProduct(client, product);
+        const returned = await this.upsertProduct(
+          client,
+          product,
+          options.keepDescriptionFor?.has(product.id) ?? false,
+        );
         if (returned) {
           const before = previous.get(returned.item_id);
           savedRows.set(returned.item_id, {
@@ -516,9 +524,26 @@ export class PostgresMeliCatalogRepository implements IUpsertMeliCatalogReposito
     await notifyClassicPriceChanges(changes);
   }
 
+  async findItemIdsWithDescription(itemIds: string[]): Promise<Set<string>> {
+    if (!itemIds.length) return new Set();
+
+    const result = await this.pool.query<{ item_id: string }>(
+      `
+      SELECT item_id
+      FROM meli_item_details
+      WHERE item_id = ANY($1::text[])
+        AND description IS NOT NULL
+      `,
+      [itemIds],
+    );
+
+    return new Set(result.rows.map((row) => row.item_id));
+  }
+
   private async upsertProduct(
     client: PoolClient,
     product: MeliBulkProduct,
+    keepDescription = false,
   ): Promise<UpsertedItemReturning | null> {
     const sellerId = this.getSellerId(product);
     const itemId = product.id;
@@ -741,7 +766,11 @@ export class PostgresMeliCatalogRepository implements IUpsertMeliCatalogReposito
         $9, $10, $11, $12, $13, $14, $15, now()
       )
       ON CONFLICT (seller_id, item_id) DO UPDATE SET
-        description = EXCLUDED.description,
+        -- $16: el item se pidio sin descripcion, se conserva la guardada
+        description = CASE
+          WHEN $16::boolean THEN meli_item_details.description
+          ELSE EXCLUDED.description
+        END,
         sale_terms = EXCLUDED.sale_terms,
         shipping = EXCLUDED.shipping,
         attributes = EXCLUDED.attributes,
@@ -773,6 +802,7 @@ export class PostgresMeliCatalogRepository implements IUpsertMeliCatalogReposito
         this.toJson(product.item_relations),
         this.toJson(product.deal_ids),
         JSON.stringify(product),
+        keepDescription,
       ],
     );
 
