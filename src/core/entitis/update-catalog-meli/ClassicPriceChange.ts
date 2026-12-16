@@ -1,20 +1,28 @@
 /**
  * Aviso a update-catalog-meli de una publicacion clasica (gold_special) cuyo
- * price u original_price cambio. update-catalog-meli busca la premium del
- * mismo SKU y le recalcula el precio.
+ * price, original_price, status o stock cambio. update-catalog-meli busca la
+ * premium del mismo SKU y le copia estado y stock y le recalcula el precio.
  *
  * Contrato: POST /classic-items/updates de update-catalog-meli, que rechaza el
  * lote entero (400) si un item no cumple: itemId tipo MLA123, price > 0,
- * originalPrice > 0 o null, sku no vacio.
+ * originalPrice > 0 o null, status no vacio o null, availableQuantity entero
+ * >= 0 o null, sku no vacio.
  */
 export type ClassicPriceChange = {
   itemId: string;
   price: number;
   originalPrice: number | null;
+  status: string | null;
+  /** Columna stock de meli_items, la misma que devuelve by-sku */
+  availableQuantity: number | null;
   sku: string;
 };
 
-/** Lo que devuelve el upsert de meli_items para cada publicacion guardada. */
+/**
+ * Una publicacion guardada: lo que devuelve el upsert de meli_items, mas
+ * status_changed y stock_changed, que se calculan contra la fila leida antes
+ * del upsert.
+ */
 export type UpsertedItemRow = {
   seller_id: string | number;
   item_id: string;
@@ -23,9 +31,19 @@ export type UpsertedItemRow = {
   original_price: string | number | null;
   seller_sku: string | null;
   seller_custom_field: string | null;
+  status: string | null;
+  stock: number | null;
   price_changed: boolean;
   original_price_changed: boolean;
+  status_changed: boolean;
+  stock_changed: boolean;
 };
+
+/** Lo que devuelve el RETURNING del upsert de meli_items */
+export type UpsertedItemReturning = Omit<
+  UpsertedItemRow,
+  'status_changed' | 'stock_changed'
+>;
 
 export const CLASSIC_LISTING_TYPE_ID = 'gold_special';
 
@@ -54,7 +72,12 @@ export function toClassicPriceChange(
   if (row.listing_type_id !== CLASSIC_LISTING_TYPE_ID) {
     return { skipped: 'not-classic' };
   }
-  if (!row.price_changed && !row.original_price_changed) {
+  if (
+    !row.price_changed &&
+    !row.original_price_changed &&
+    !row.status_changed &&
+    !row.stock_changed
+  ) {
     return { skipped: 'unchanged' };
   }
   if (sellerId !== null && Number(row.seller_id) !== sellerId) {
@@ -77,6 +100,10 @@ export function toClassicPriceChange(
   // Un original_price en 0 o invalido no es un precio de lista: va como null
   // para no hacer rebotar el lote entero.
   const originalPrice = Number(row.original_price);
+  // Un stock negativo o no entero haria rebotar el lote: va como null y
+  // update-catalog-meli no toca el stock de la premium.
+  const stock = Number(row.stock);
+  const status = row.status?.trim() || null;
   return {
     change: {
       itemId: row.item_id,
@@ -86,6 +113,11 @@ export function toClassicPriceChange(
         Number.isFinite(originalPrice) &&
         originalPrice > 0
           ? originalPrice
+          : null,
+      status,
+      availableQuantity:
+        row.stock !== null && Number.isInteger(stock) && stock >= 0
+          ? stock
           : null,
       sku,
     },

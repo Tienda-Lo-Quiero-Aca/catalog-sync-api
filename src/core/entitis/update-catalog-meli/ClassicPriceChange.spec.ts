@@ -9,8 +9,12 @@ const row = (overrides: Partial<UpsertedItemRow> = {}): UpsertedItemRow => ({
   original_price: null,
   seller_sku: 'SKU-1',
   seller_custom_field: 'CUSTOM-1',
+  status: 'active',
+  stock: 5,
   price_changed: true,
   original_price_changed: false,
+  status_changed: false,
+  stock_changed: false,
   ...overrides,
 });
 
@@ -21,6 +25,8 @@ describe('toClassicPriceChange', () => {
         itemId: 'MLA123',
         price: 1000.5,
         originalPrice: null,
+        status: 'active',
+        availableQuantity: 5,
         sku: 'SKU-1',
       },
     });
@@ -36,6 +42,30 @@ describe('toClassicPriceChange', () => {
       null,
     );
     expect(result).toMatchObject({ change: { originalPrice: 1500 } });
+  });
+
+  it('avisa cuando solo cambia el estado o el stock', () => {
+    expect(
+      toClassicPriceChange(
+        row({ price_changed: false, status_changed: true, status: 'paused' }),
+        null,
+      ),
+    ).toMatchObject({ change: { status: 'paused' } });
+    expect(
+      toClassicPriceChange(
+        row({ price_changed: false, stock_changed: true, stock: 0 }),
+        null,
+      ),
+    ).toMatchObject({ change: { availableQuantity: 0 } });
+  });
+
+  it('manda stock invalido como null para no hacer rebotar el lote', () => {
+    expect(toClassicPriceChange(row({ stock: -1 }), null)).toMatchObject({
+      change: { availableQuantity: null },
+    });
+    expect(toClassicPriceChange(row({ stock: null }), null)).toMatchObject({
+      change: { availableQuantity: null },
+    });
   });
 
   it('usa seller_custom_field si no hay seller_sku, igual que by-sku', () => {

@@ -1918,6 +1918,7 @@ export class PostgresAnalyticsRepository implements IAnalyticsRepository {
       category_id: string | null;
       category_path: string | null;
       price: string | null;
+      original_price: string | null;
       base_price: string | null;
       stock: number | null;
       description: string | null;
@@ -1936,6 +1937,7 @@ export class PostgresAnalyticsRepository implements IAnalyticsRepository {
         i.category_id,
         c.path AS category_path,
         i.price,
+        i.original_price,
         i.base_price,
         i.stock,
         d.description,
@@ -1971,6 +1973,10 @@ export class PostgresAnalyticsRepository implements IAnalyticsRepository {
         categoryId: row.category_id,
         categoryPath: row.category_path,
         price: row.price === null ? null : Number(row.price),
+        // Precio de lista si esta en promocion; update-catalog-meli lo usa
+        // para no recalcular la premium sobre el precio con descuento.
+        originalPrice:
+          row.original_price === null ? null : Number(row.original_price),
         basePrice: row.base_price === null ? null : Number(row.base_price),
         stock: row.stock,
         description: row.description,
