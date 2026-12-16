@@ -252,8 +252,8 @@ curl -s -H "x-internal-api-key: $INTERNAL_API_KEY" "$BASE/internal/live-status"
 | Campo | Cómo leerlo |
 |---|---|
 | `webhooks.paused` | La cola está pausada: lo que entra se acumula y no se aplica. |
-| `webhooks.incoming_per_minute` / `processed_per_minute` | Lo que entra contra lo que se procesa, promedio de los últimos 5 minutos. |
-| `webhooks.minutes_to_catch_up` | Minutos para ponerse al día. `null` si está pausada o si entra más de lo que sale. |
+| `webhooks.incoming_per_minute` / `processed_per_minute` | Avisos recibidos contra avisos procesados, promedio de los últimos 5 minutos. Los recibidos incluyen los que no se encolan porque su publicación ya está esperando: puede entrar más de lo que sale y la cola igual achicarse. |
+| `webhooks.minutes_to_catch_up` | Minutos para ponerse al día. Sale de cuánto se achicó la cola en los últimos 5 minutos. `null` si está pausada o si no se está achicando. |
 | `backfill.waiting_by_kind` | La cola del backfill separada en scan, detalle, visitas y órdenes. `null` con más de 200.000 en espera. |
 | `backfill.run.status` | `scanning`, `syncing`, `finished` o `scan_failed`. |
 | `backfill.run.details.percent` | Avance de la última corrida. Durante el scan, el total es una estimación. |
@@ -366,6 +366,8 @@ Lo llama Mercado Libre. Responde `200` siempre que el cuerpo traiga `topic` y `r
 ```json
 { "status": "queued", "job_id": "meli-webhook-items-..." }
 ```
+
+Si la publicación ya está esperando en la cola, el aviso no se repite y `job_id` es el del que ya esperaba: al procesarlo se relee la publicación completa, así que alcanza con uno.
 
 Si falta alguno de los dos campos, `400 topic is required` o `400 resource is required`.
 

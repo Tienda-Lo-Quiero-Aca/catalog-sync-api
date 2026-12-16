@@ -12,6 +12,7 @@ import {
 import { MeliWebhookLogger } from 'src/app/drivers/repositories/processBull/webhooks/MeliWebhook.logger';
 
 import { QUEUE_RETENTION } from 'src/app/drivers/repositories/processBull/queue.retention';
+import { extractMeliItemId } from 'src/core/entitis/mercadolibre-api/MeliItemId';
 import { MELI_REFETCH_TOPICS } from 'src/core/entitis/mercadolibre-api/MeliWebhookTopics';
 type PendingNotification = {
   itemId: string;
@@ -86,7 +87,7 @@ export class ProcessMeliWebhookNotification {
   private async processItemNotification(
     payload: MeliWebhookPayload,
   ): Promise<void> {
-    const itemId = this.extractItemId(payload.resource);
+    const itemId = extractMeliItemId(payload.resource);
 
     if (!itemId) {
       throw new Error(`Could not extract item id from ${payload.resource}`);
@@ -300,10 +301,5 @@ export class ProcessMeliWebhookNotification {
         },
       );
     }
-  }
-
-  private extractItemId(resource: string): string | null {
-    const match = resource.match(/MLA\d+/);
-    return match?.[0] ?? null;
   }
 }

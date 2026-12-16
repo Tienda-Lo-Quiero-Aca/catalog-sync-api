@@ -67,3 +67,46 @@ describe('MeliWebhookService · filtro de topics al encolar', () => {
     expect(add).not.toHaveBeenCalled();
   });
 });
+
+describe('MeliWebhookService · una publicacion que ya espera no se repite', () => {
+  type AddOptions = {
+    jobId: string;
+    deduplication?: { id: string; ttl: number };
+  };
+  const optionsOf = (call: number) =>
+    (add.mock.calls as unknown as [string, unknown, AddOptions][])[call][2];
+  let service: MeliWebhookService;
+
+  beforeEach(() => {
+    add.mockClear();
+    service = new MeliWebhookService();
+  });
+
+  it('usa la misma marca para todos los topics del mismo MLA', async () => {
+    for (const [topic, resource] of [
+      ['items', '/items/MLA1775869553'],
+      ['items_prices', '/items/MLA1775869553/prices'],
+      ['public_offers', '/seller-promotions/offers/OFFER-MLA1775869553-123'],
+    ]) {
+      await service.enqueueNotification(notification(topic, resource));
+    }
+
+    const marks = [0, 1, 2].map((call) => optionsOf(call).deduplication?.id);
+    expect(marks).toEqual(Array(3).fill('MLA1775869553'));
+  });
+
+  it('la marca vence, para que una huerfana no bloquee la publicacion', async () => {
+    await service.enqueueNotification(
+      notification('items', '/items/MLA1775869553'),
+    );
+
+    expect(optionsOf(0).deduplication?.ttl).toBeGreaterThan(0);
+  });
+
+  it('sin MLA en el resource encola igual, sin marca', async () => {
+    await service.enqueueNotification(notification('items', '/items/X'));
+
+    expect(add).toHaveBeenCalledTimes(1);
+    expect(optionsOf(0).deduplication).toBeUndefined();
+  });
+});

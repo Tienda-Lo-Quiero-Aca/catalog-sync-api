@@ -5,9 +5,20 @@ import {
   MeliWebhookQueue,
 } from 'src/app/drivers/repositories/processBull/webhooks/MeliWebhook.queue';
 import { MeliWebhookLogger } from 'src/app/drivers/repositories/processBull/webhooks/MeliWebhook.logger';
+import { extractMeliItemId } from 'src/core/entitis/mercadolibre-api/MeliItemId';
 import { MELI_REFETCH_TOPICS } from 'src/core/entitis/mercadolibre-api/MeliWebhookTopics';
 
 import { QUEUE_RETENTION } from 'src/app/drivers/repositories/processBull/queue.retention';
+
+/**
+ * Tope de vida de la marca "esta publicacion ya espera". El worker la suelta
+ * al tomar el job, asi que esto solo cuenta si la marca quedo huerfana (por
+ * ejemplo, al borrar jobs a mano en Redis): sin tope, esa publicacion no se
+ * volveria a encolar nunca. Si vence con el job todavia en espera, lo peor
+ * que pasa es un aviso repetido.
+ */
+const WAITING_MARK_TTL_MS = 24 * 60 * 60 * 1000;
+
 @Injectable()
 export class MeliWebhookService {
   async enqueueNotification(body: Record<string, unknown>) {
@@ -44,11 +55,25 @@ export class MeliWebhookService {
       `topic=${payload.topic} resource=${payload.resource} user=${payload.user_id ?? 'unknown'}`,
     );
 
+    const itemId = extractMeliItemId(resource);
+
     const job = await MeliWebhookQueue.add(
       MeliWebhookJobs.PROCESS_NOTIFICATION,
       payload,
       {
         jobId: this.buildJobId(topic, resource),
+        /**
+         * Una publicacion que ya espera no vuelve a entrar. El job no lleva el
+         * dato nuevo, solo dice "relee esta publicacion", asi que con uno en
+         * espera alcanza para todos los avisos y topics del mismo MLA. El
+         * 16/12/2026 eran 2,13 millones de avisos para 967.703 publicaciones.
+         *
+         * BullMQ devuelve el job que ya esperaba: `job_id` puede ser el de un
+         * aviso anterior.
+         */
+        ...(itemId && {
+          deduplication: { id: itemId, ttl: WAITING_MARK_TTL_MS },
+        }),
         attempts: 8,
         backoff: {
           type: 'exponential',
@@ -73,9 +98,8 @@ export class MeliWebhookService {
    * para siempre toda notificacion futura de ese mismo item: el ítem deja de
    * actualizarse y no hay ningun error que lo delate.
    *
-   * Se pierde la deduplicacion entre notificaciones repetidas, pero el
-   * interactor agrupa y deduplica los MLAs de cada lote antes de pegarle a
-   * Meli, asi que el costo real es practicamente nulo.
+   * Los repetidos se evitan con `deduplication`, que a diferencia del id se
+   * libera cuando el worker toma el job y por eso no bloquea a los fallidos.
    */
   private buildJobId(topic: string, resource: string): string {
     const base = `meli-webhook-${topic}-${resource.replace(/[^a-zA-Z0-9_-]/g, '-')}`;

@@ -91,16 +91,23 @@ describe('cola de webhooks', () => {
   it('calcula lo que entra por minuto con el contador de la cola', () => {
     expect(
       incomingPerMinute([
-        { at: 0, added: 100 },
-        { at: 2 * MINUTE, added: 1500 },
+        { at: 0, added: 100, pending: 0 },
+        { at: 2 * MINUTE, added: 1500, pending: 0 },
       ]),
     ).toBe(700);
-    expect(incomingPerMinute([{ at: 0, added: 100 }])).toBeNull();
+    expect(incomingPerMinute([{ at: 0, added: 100, pending: 0 }])).toBeNull();
   });
 
-  it('estima cuando se pone al dia, y null si entra mas de lo que sale', () => {
-    expect(minutesToDrain(1000, 900, 700)).toBe(5);
-    expect(minutesToDrain(1000, 600, 700)).toBeNull();
-    expect(minutesToDrain(0, 0, 700)).toBe(0);
+  it('estima cuando se pone al dia por cuanto se achica la cola', () => {
+    const after2Min = (from: number, to: number) => [
+      { at: 0, added: 0, pending: from },
+      // Entran mas avisos de los que se procesan, pero casi todos repetidos.
+      { at: 2 * MINUTE, added: 9000, pending: to },
+    ];
+
+    expect(minutesToDrain(after2Min(1400, 1000))).toBe(5);
+    expect(minutesToDrain(after2Min(1000, 1400))).toBeNull();
+    expect(minutesToDrain(after2Min(1400, 0))).toBe(0);
+    expect(minutesToDrain([])).toBeNull();
   });
 });
