@@ -61,13 +61,12 @@ export type ClassicPriceChangeSkipReason =
   | 'missing-sku';
 
 /**
- * Decide si una fila guardada tiene que avisarse y arma el aviso.
- * `sellerId` limita a un vendedor (update-catalog-meli trabaja con uno solo);
- * null avisa de todos.
+ * Decide si una fila guardada tiene que avisarse y arma el aviso. Solo se
+ * avisan clasicas de `sellerId`: update-catalog-meli trabaja con un vendedor.
  */
 export function toClassicPriceChange(
   row: UpsertedItemRow,
-  sellerId: number | null,
+  sellerId: number,
 ): { change: ClassicPriceChange } | { skipped: ClassicPriceChangeSkipReason } {
   if (row.listing_type_id !== CLASSIC_LISTING_TYPE_ID) {
     return { skipped: 'not-classic' };
@@ -80,7 +79,7 @@ export function toClassicPriceChange(
   ) {
     return { skipped: 'unchanged' };
   }
-  if (sellerId !== null && Number(row.seller_id) !== sellerId) {
+  if (Number(row.seller_id) !== sellerId) {
     return { skipped: 'other-seller' };
   }
   if (!ITEM_ID_PATTERN.test(row.item_id)) {

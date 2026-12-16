@@ -42,6 +42,7 @@ describe('notifyClassicPriceChanges', () => {
     const { port } = server.address() as AddressInfo;
     process.env.UPDATE_CATALOG_MELI_BASE_URL = `http://127.0.0.1:${port}`;
     process.env.UPDATE_CATALOG_MELI_API_KEY = 'test-key';
+    process.env.UPDATE_CATALOG_MELI_SELLER_ID = '1757836744';
     jest.spyOn(console, 'log').mockImplementation(() => undefined);
     jest.spyOn(console, 'error').mockImplementation(() => undefined);
   });
@@ -80,6 +81,12 @@ describe('notifyClassicPriceChanges', () => {
 
   it('apagado sin URL o API key: no manda nada', async () => {
     delete process.env.UPDATE_CATALOG_MELI_API_KEY;
+    await notify([change(1)]);
+    expect(received).toHaveLength(0);
+  });
+
+  it('apagado sin seller id: no avisa de todos los vendedores', async () => {
+    delete process.env.UPDATE_CATALOG_MELI_SELLER_ID;
     await notify([change(1)]);
     expect(received).toHaveLength(0);
   });

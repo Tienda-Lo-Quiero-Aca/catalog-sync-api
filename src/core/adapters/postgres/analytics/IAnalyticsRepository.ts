@@ -127,6 +127,26 @@ export type ProductsBySkuQuery = {
   sku: string;
 };
 
+export type ProductsBySkuBulkQuery = {
+  sellerId: number;
+  skus: string[];
+};
+
+/** Publicacion de by-sku/bulk: sin description, attributes ni pictures */
+export type ProductBySkuLite = {
+  itemId: string;
+  listingTypeId: string | null;
+  status: string | null;
+  price: number | null;
+  originalPrice: number | null;
+  stock: number | null;
+};
+
+export type ProductsBySkuBulkResult = {
+  sellerId: number;
+  items: { sku: string; products: ProductBySkuLite[] }[];
+};
+
 export type ProductVisitsBulkQuery = {
   itemIds: string[];
 };
@@ -173,6 +193,9 @@ export interface IAnalyticsRepository {
   ): Promise<number>;
   getProductsLookup(params: ProductLookupQuery): Promise<unknown>;
   getProductsBySku(params: ProductsBySkuQuery): Promise<unknown>;
+  getProductsBySkuBulk(
+    params: ProductsBySkuBulkQuery,
+  ): Promise<ProductsBySkuBulkResult>;
   getProductsVisitsBulk(params: ProductVisitsBulkQuery): Promise<unknown>;
   getProductsVisitsPage(params: ProductVisitsPageQuery): Promise<unknown>;
   getProductsVisitHistory(params: ProductVisitHistoryQuery): Promise<unknown>;

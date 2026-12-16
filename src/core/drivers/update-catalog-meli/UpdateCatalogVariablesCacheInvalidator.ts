@@ -17,7 +17,7 @@ export async function invalidateUpdateCatalogVariablesCache(): Promise<boolean> 
     await axios.delete(`${config.baseUrl}/variables/cache`, {
       timeout: config.timeout,
       headers: {
-        'x-api-key': config.apiKey!,
+        'x-api-key': config.apiKey,
         'x-source-process': 'catalog-sync-api',
       },
     });

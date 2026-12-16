@@ -30,6 +30,16 @@ cd /opt/catalog-sync-api && git pull && npm ci && npm run build && pm2 restart c
 
 Para publicar un cambio de **texto de la documentación** alcanza con `git pull`: el sitio lee los markdown en cada pedido.
 
+### Aviso a update-catalog-meli
+
+Cuando se guarda una clásica (`gold_special`) cuyo precio, precio de lista, estado o stock cambió, se le avisa a update-catalog-meli para que actualice la premium del mismo SKU. Pasa tanto en el webhook como en los backfills. El aviso queda apagado si falta cualquiera de estas variables:
+
+| Variable | Detalle |
+|---|---|
+| `UPDATE_CATALOG_MELI_BASE_URL` | URL de update-catalog-meli. |
+| `UPDATE_CATALOG_MELI_API_KEY` | Su `API_KEY`. |
+| `UPDATE_CATALOG_MELI_SELLER_ID` | Vendedor cuyas clásicas se avisan. update-catalog-meli trabaja con uno solo. |
+
 ### Cambios de esquema pendientes (variables de update-catalog-meli)
 
 El esquema se maneja a mano. Correr esto antes de desplegar la versión con `/update-catalog/variables`; sin la tabla, esos endpoints devuelven 500 (el resto del servicio no se ve afectado).

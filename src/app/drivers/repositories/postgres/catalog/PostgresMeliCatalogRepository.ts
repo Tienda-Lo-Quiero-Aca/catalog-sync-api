@@ -15,6 +15,7 @@ import {
 } from 'src/core/drivers/update-catalog-meli/ClassicPriceChangesNotifier';
 import { getUpdateCatalogMeliConfig } from 'src/core/drivers/update-catalog-meli/Config/UpdateCatalogMeliConfig';
 import {
+  CLASSIC_LISTING_TYPE_ID,
   ClassicPriceChange,
   UpsertedItemReturning,
   UpsertedItemRow,
@@ -437,9 +438,10 @@ export class PostgresMeliCatalogRepository implements IUpsertMeliCatalogReposito
 
   /**
    * Estado y stock de las publicaciones del lote antes de guardarlas, para
-   * detectar si cambiaron sin agregar columnas a meli_items. Una consulta por
-   * vendedor (casi siempre uno), por clave primaria. Solo si el aviso a
-   * update-catalog-meli esta prendido.
+   * detectar si cambiaron sin agregar columnas a meli_items. Solo de las que
+   * se pueden avisar (clasicas del vendedor de update-catalog-meli): en un
+   * lote sin ninguna no se consulta nada. Una consulta por clave primaria, y
+   * solo si el aviso esta prendido.
    */
   private async readPreviousStates(
     client: PoolClient,
@@ -449,30 +451,36 @@ export class PostgresMeliCatalogRepository implements IUpsertMeliCatalogReposito
       string,
       { status: string | null; stock: number | null }
     >();
-    if (!getUpdateCatalogMeliConfig().enabled) return previous;
+    const config = getUpdateCatalogMeliConfig();
+    if (!config.enabled) return previous;
 
-    const itemIdsBySeller = new Map<number, string[]>();
-    for (const product of products) {
-      const sellerId = this.getSellerId(product);
-      const itemIds = itemIdsBySeller.get(sellerId) ?? [];
-      itemIds.push(product.id);
-      itemIdsBySeller.set(sellerId, itemIds);
-    }
+    // listingTypeId es el que se va a guardar, el mismo que mira
+    // toClassicPriceChange en la fila devuelta por el upsert.
+    const itemIds = [
+      ...new Set(
+        products
+          .filter(
+            (product) =>
+              product.listingTypeId === CLASSIC_LISTING_TYPE_ID &&
+              this.getSellerId(product) === config.sellerId,
+          )
+          .map((product) => product.id),
+      ),
+    ];
+    if (!itemIds.length) return previous;
 
-    for (const [sellerId, itemIds] of itemIdsBySeller) {
-      const { rows } = await client.query<{
-        item_id: string;
-        status: string | null;
-        stock: number | null;
-      }>(
-        `SELECT item_id, status, stock
-         FROM meli_items
-         WHERE seller_id = $1 AND item_id = ANY($2::text[])`,
-        [sellerId, itemIds],
-      );
-      for (const row of rows) {
-        previous.set(row.item_id, { status: row.status, stock: row.stock });
-      }
+    const { rows } = await client.query<{
+      item_id: string;
+      status: string | null;
+      stock: number | null;
+    }>(
+      `SELECT item_id, status, stock
+       FROM meli_items
+       WHERE seller_id = $1 AND item_id = ANY($2::text[])`,
+      [config.sellerId, itemIds],
+    );
+    for (const row of rows) {
+      previous.set(row.item_id, { status: row.status, stock: row.stock });
     }
 
     return previous;

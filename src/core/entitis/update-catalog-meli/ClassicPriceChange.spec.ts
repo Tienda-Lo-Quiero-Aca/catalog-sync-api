@@ -18,9 +18,11 @@ const row = (overrides: Partial<UpsertedItemRow> = {}): UpsertedItemRow => ({
   ...overrides,
 });
 
+const SELLER = 1757836744;
+
 describe('toClassicPriceChange', () => {
   it('arma el aviso con los numeros de Postgres convertidos y el seller_sku como sku', () => {
-    expect(toClassicPriceChange(row(), null)).toEqual({
+    expect(toClassicPriceChange(row(), SELLER)).toEqual({
       change: {
         itemId: 'MLA123',
         price: 1000.5,
@@ -39,7 +41,7 @@ describe('toClassicPriceChange', () => {
         original_price_changed: true,
         original_price: '1500',
       }),
-      null,
+      SELLER,
     );
     expect(result).toMatchObject({ change: { originalPrice: 1500 } });
   });
@@ -48,69 +50,71 @@ describe('toClassicPriceChange', () => {
     expect(
       toClassicPriceChange(
         row({ price_changed: false, status_changed: true, status: 'paused' }),
-        null,
+        SELLER,
       ),
     ).toMatchObject({ change: { status: 'paused' } });
     expect(
       toClassicPriceChange(
         row({ price_changed: false, stock_changed: true, stock: 0 }),
-        null,
+        SELLER,
       ),
     ).toMatchObject({ change: { stock: 0 } });
   });
 
   it('manda stock invalido como null para no hacer rebotar el lote', () => {
-    expect(toClassicPriceChange(row({ stock: -1 }), null)).toMatchObject({
+    expect(toClassicPriceChange(row({ stock: -1 }), SELLER)).toMatchObject({
       change: { stock: null },
     });
-    expect(toClassicPriceChange(row({ stock: null }), null)).toMatchObject({
+    expect(toClassicPriceChange(row({ stock: null }), SELLER)).toMatchObject({
       change: { stock: null },
     });
   });
 
   it('usa seller_custom_field si no hay seller_sku, igual que by-sku', () => {
-    expect(toClassicPriceChange(row({ seller_sku: null }), null)).toMatchObject(
-      { change: { sku: 'CUSTOM-1' } },
-    );
+    expect(
+      toClassicPriceChange(row({ seller_sku: null }), SELLER),
+    ).toMatchObject({ change: { sku: 'CUSTOM-1' } });
   });
 
   it('no avisa premiums ni publicaciones sin cambio de precio', () => {
     expect(
-      toClassicPriceChange(row({ listing_type_id: 'gold_pro' }), null),
+      toClassicPriceChange(row({ listing_type_id: 'gold_pro' }), SELLER),
     ).toEqual({ skipped: 'not-classic' });
-    expect(toClassicPriceChange(row({ price_changed: false }), null)).toEqual({
-      skipped: 'unchanged',
-    });
+    expect(toClassicPriceChange(row({ price_changed: false }), SELLER)).toEqual(
+      {
+        skipped: 'unchanged',
+      },
+    );
   });
 
-  it('filtra por vendedor cuando se configura uno', () => {
+  it('solo avisa clasicas del vendedor configurado', () => {
     expect(toClassicPriceChange(row(), 999)).toEqual({
       skipped: 'other-seller',
     });
-    expect('change' in toClassicPriceChange(row(), 1757836744)).toBe(true);
+    expect('change' in toClassicPriceChange(row(), SELLER)).toBe(true);
   });
 
   it('saltea lo que update-catalog-meli rechazaria con 400', () => {
-    expect(toClassicPriceChange(row({ price: null }), null)).toEqual({
+    expect(toClassicPriceChange(row({ price: null }), SELLER)).toEqual({
       skipped: 'invalid-price',
     });
-    expect(toClassicPriceChange(row({ price: '0' }), null)).toEqual({
+    expect(toClassicPriceChange(row({ price: '0' }), SELLER)).toEqual({
       skipped: 'invalid-price',
     });
     expect(
       toClassicPriceChange(
         row({ seller_sku: '  ', seller_custom_field: null }),
-        null,
+        SELLER,
       ),
     ).toEqual({ skipped: 'missing-sku' });
-    expect(toClassicPriceChange(row({ item_id: 'abc' }), null)).toEqual({
+    expect(toClassicPriceChange(row({ item_id: 'abc' }), SELLER)).toEqual({
       skipped: 'invalid-item-id',
     });
   });
 
   it('manda original_price en 0 como null para no hacer rebotar el lote', () => {
     expect(
-      toClassicPriceChange(row({ original_price: '0' }), null),
+      toClassicPriceChange(row({ original_price: '0' }), SELLER),
     ).toMatchObject({ change: { originalPrice: null } });
   });
 });

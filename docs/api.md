@@ -94,6 +94,40 @@ curl -s -H "x-internal-api-key: $INTERNAL_API_KEY" \
 
 Si la publicación no tiene el detalle sincronizado, `description`, `attributes` y `pictures` vienen en `null`. El match usa el SKU del vendedor y cae al SKU alternativo solo cuando el primero es nulo.
 
+### Muchos SKUs, versión liviana
+
+🔒 `POST /analytics/products/by-sku/bulk`
+
+Como `by-sku`, pero para hasta 500 SKUs por request y sin `description`, `attributes` ni `pictures`. Lee solo `meli_items`, sin joins. Lo usa update-catalog-meli para leer la clásica y la premium de cada SKU.
+
+| Campo | | Detalle |
+|---|---|---|
+| `sellerId` | obligatorio | Vendedor. |
+| `skus` | obligatorio | Entre 1 y 500 SKUs exactos. Los repetidos se cuentan una vez. |
+
+```bash
+curl -s -X POST -H "x-internal-api-key: $INTERNAL_API_KEY" -H "Content-Type: application/json" \
+  -d '{"sellerId":1757836744,"skus":["B0C33CHG99","B0BYZX8X9H"]}' \
+  "$BASE/analytics/products/by-sku/bulk"
+```
+
+```json
+{
+  "sellerId": 1757836744,
+  "items": [
+    {
+      "sku": "B0C33CHG99",
+      "products": [
+        { "itemId": "MLA123", "listingTypeId": "gold_special", "status": "active", "price": 1000, "originalPrice": null, "stock": 5 }
+      ]
+    },
+    { "sku": "B0BYZX8X9H", "products": [] }
+  ]
+}
+```
+
+Devuelve un elemento por SKU pedido, en el mismo orden. Un SKU sin publicaciones viene con `products` vacío.
+
 ### Performance cruzada
 
 `GET /analytics/products/performance`

@@ -1,16 +1,30 @@
 import {
+  Body,
   Controller,
   Get,
+  HttpCode,
   HttpException,
   HttpStatus,
+  Post,
   Query,
   Res,
   UseGuards,
 } from '@nestjs/common';
 import type { Response } from 'express';
-import { ApiOperation, ApiQuery, ApiSecurity, ApiTags } from '@nestjs/swagger';
+import {
+  ApiBody,
+  ApiOperation,
+  ApiQuery,
+  ApiSecurity,
+  ApiTags,
+} from '@nestjs/swagger';
 import { InternalApiKeyGuard } from 'src/app/guards/InternalApiKey.guard';
 import { AnalyticsService } from 'src/app/services/analytics/AnalyticsService';
+
+class ProductsBySkuBulkDto {
+  sellerId: number;
+  skus: string[];
+}
 
 @ApiTags('Analytics - Productos')
 @Controller('analytics/products')
@@ -59,6 +73,24 @@ export class AnalyticsProductsController {
   })
   bySku(@Query('sellerId') sellerId?: string, @Query('sku') sku?: string) {
     return this.service.getProductsBySku(sellerId, sku);
+  }
+
+  @Post('by-sku/bulk')
+  @HttpCode(200)
+  @UseGuards(InternalApiKeyGuard)
+  @ApiSecurity('internal-api-key')
+  @ApiOperation({
+    summary: 'Publicaciones de muchos SKUs, version liviana',
+    description:
+      'Como by-sku pero para hasta 500 SKUs por request y sin description, attributes ni pictures: solo item, tipo de publicacion, estado, precio, precio de lista y stock. Lee meli_items directamente, sin joins. Devuelve un elemento por SKU pedido, en el mismo orden, con products vacio si no tiene publicaciones. Es POST porque los SKUs pueden tener comas. Requiere el header x-internal-api-key.',
+  })
+  @ApiBody({
+    schema: {
+      example: { sellerId: 1757836744, skus: ['B0BYZX8X9H', 'B0C1234567'] },
+    },
+  })
+  bySkuBulk(@Body() body: ProductsBySkuBulkDto) {
+    return this.service.getProductsBySkuBulk(body?.sellerId, body?.skus);
   }
 
   @Get('visit-history')

@@ -22,11 +22,11 @@ function createClient(): AxiosInstance | null {
   if (!config.enabled) return null;
 
   return axios.create({
-    baseURL: config.baseUrl!,
+    baseURL: config.baseUrl,
     timeout: config.timeout,
     headers: {
       'Content-Type': 'application/json',
-      'x-api-key': config.apiKey!,
+      'x-api-key': config.apiKey,
     },
   });
 }
