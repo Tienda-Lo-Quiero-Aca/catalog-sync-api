@@ -13,6 +13,7 @@ import {
   incomingPerMinute,
   jobsUntilRunEnds,
   minutesToDrain,
+  QueueSample,
   ratePerMinute,
 } from './live-status.helpers';
 
@@ -29,7 +30,7 @@ const ACTIVE_LISTED = 10;
 @Injectable()
 export class LiveStatusService implements OnModuleInit, OnModuleDestroy {
   private cached: { at: number; value: Promise<LiveStatus> } | null = null;
-  private samples: { at: number; added: number }[] = [];
+  private samples: QueueSample[] = [];
   private sampler?: NodeJS.Timeout;
 
   onModuleInit() {
@@ -77,18 +78,15 @@ export class LiveStatusService implements OnModuleInit, OnModuleDestroy {
 
   private async readWebhooks() {
     const queue = await this.readQueue(MeliWebhookQueue);
-    const incoming = incomingPerMinute(this.samples);
 
     return {
       ...queue,
-      incoming_per_minute: incoming,
+      incoming_per_minute: incomingPerMinute(this.samples),
       oldest_waiting_at: await this.oldestWaitingAt(
         MeliWebhookQueue,
         queue.paused,
       ),
-      minutes_to_catch_up: queue.paused
-        ? null
-        : minutesToDrain(queue.waiting, queue.processed_per_minute, incoming),
+      minutes_to_catch_up: queue.paused ? null : minutesToDrain(this.samples),
     };
   }
 
@@ -298,10 +296,19 @@ export class LiveStatusService implements OnModuleInit, OnModuleDestroy {
   private async sampleIncoming(): Promise<void> {
     try {
       const client = await MeliWebhookQueue.client;
-      const added = Number(await client.get(MeliWebhookQueue.toKey('id')));
-      this.samples = [...this.samples, { at: Date.now(), added }].slice(
-        -SAMPLES_KEPT,
-      );
+      const [added, pending] = await Promise.all([
+        client.get(MeliWebhookQueue.toKey('id')),
+        MeliWebhookQueue.getJobCountByTypes(
+          'wait',
+          'paused',
+          'active',
+          'delayed',
+        ),
+      ]);
+      this.samples = [
+        ...this.samples,
+        { at: Date.now(), added: Number(added), pending },
+      ].slice(-SAMPLES_KEPT);
     } catch (error) {
       console.error('[LiveStatus] no se pudo leer el contador', error);
     }

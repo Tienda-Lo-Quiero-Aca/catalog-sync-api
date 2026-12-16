@@ -23,6 +23,10 @@ export function startMeliWebhookWorker(
       MeliWebhookLogger.processing(
         `start job=${job.id} topic=${job.data.topic} resource=${job.data.resource}`,
       );
+      // Antes de releer, no despues: un cambio que llega mientras se lee la
+      // publicacion tiene que poder encolarse, porque esta lectura puede no
+      // traerlo. Si falla, el job se reintenta entero.
+      await job.removeDeduplicationKey();
       await interactor.execute(job.data);
     },
     {

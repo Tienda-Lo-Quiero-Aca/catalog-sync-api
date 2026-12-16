@@ -105,28 +105,41 @@ export function jobsUntilRunEnds(waitingIds: string[], runId: string): number {
   return newest === -1 ? 0 : waitingIds.length - newest;
 }
 
-/** Entradas por minuto a partir de dos lecturas del contador de la cola. */
-export function incomingPerMinute(
-  samples: { at: number; added: number }[],
+/** Una lectura de la cola: `added` es el contador de avisos, `pending` su largo. */
+export type QueueSample = { at: number; added: number; pending: number };
+
+/** Variacion por minuto de un campo entre la primera y la ultima lectura. */
+function changePerMinute(
+  samples: QueueSample[],
+  field: 'added' | 'pending',
 ): number | null {
   const first = samples[0];
   const last = samples[samples.length - 1];
   if (!first || !last || last.at - first.at < MINUTE_MS / 2) return null;
 
-  return Math.max(
-    0,
-    Math.round(((last.added - first.added) * MINUTE_MS) / (last.at - first.at)),
-  );
+  return ((last[field] - first[field]) * MINUTE_MS) / (last.at - first.at);
 }
 
-/** Minutos para vaciar una cola; null si no se esta achicando. */
-export function minutesToDrain(
-  pending: number,
-  processed: number | null,
-  incoming: number | null,
-): number | null {
-  if (pending === 0) return 0;
-  const net = (processed ?? 0) - (incoming ?? 0);
+/**
+ * Avisos recibidos por minuto. Incluye los que no entraron en la cola porque
+ * su publicacion ya esperaba: BullMQ suma al contador antes de descartarlos.
+ */
+export function incomingPerMinute(samples: QueueSample[]): number | null {
+  const change = changePerMinute(samples, 'added');
 
-  return net > 0 ? Math.ceil(pending / net) : null;
+  return change === null ? null : Math.max(0, Math.round(change));
+}
+
+/**
+ * Minutos para vaciar la cola; null si no se esta achicando. Mira cuanto bajo
+ * el largo, y no recibidos contra procesados, porque no todo lo recibido entra.
+ */
+export function minutesToDrain(samples: QueueSample[]): number | null {
+  const pending = samples[samples.length - 1]?.pending;
+  if (pending === 0) return 0;
+
+  const change = changePerMinute(samples, 'pending');
+  if (pending === undefined || change === null || change >= 0) return null;
+
+  return Math.ceil(pending / -change);
 }
