@@ -13,7 +13,7 @@ const change = (n: number): ClassicPriceChange => ({
   price: 100 + n,
   originalPrice: null,
   status: 'active',
-  availableQuantity: n,
+  stock: n,
   sku: `SKU-${n}`,
 });
 

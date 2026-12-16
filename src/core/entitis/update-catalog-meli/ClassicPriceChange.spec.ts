@@ -26,7 +26,7 @@ describe('toClassicPriceChange', () => {
         price: 1000.5,
         originalPrice: null,
         status: 'active',
-        availableQuantity: 5,
+        stock: 5,
         sku: 'SKU-1',
       },
     });
@@ -56,15 +56,15 @@ describe('toClassicPriceChange', () => {
         row({ price_changed: false, stock_changed: true, stock: 0 }),
         null,
       ),
-    ).toMatchObject({ change: { availableQuantity: 0 } });
+    ).toMatchObject({ change: { stock: 0 } });
   });
 
   it('manda stock invalido como null para no hacer rebotar el lote', () => {
     expect(toClassicPriceChange(row({ stock: -1 }), null)).toMatchObject({
-      change: { availableQuantity: null },
+      change: { stock: null },
     });
     expect(toClassicPriceChange(row({ stock: null }), null)).toMatchObject({
-      change: { availableQuantity: null },
+      change: { stock: null },
     });
   });
 

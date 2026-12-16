@@ -5,7 +5,7 @@
  *
  * Contrato: POST /classic-items/updates de update-catalog-meli, que rechaza el
  * lote entero (400) si un item no cumple: itemId tipo MLA123, price > 0,
- * originalPrice > 0 o null, status no vacio o null, availableQuantity entero
+ * originalPrice > 0 o null, status no vacio o null, stock entero
  * >= 0 o null, sku no vacio.
  */
 export type ClassicPriceChange = {
@@ -14,7 +14,7 @@ export type ClassicPriceChange = {
   originalPrice: number | null;
   status: string | null;
   /** Columna stock de meli_items, la misma que devuelve by-sku */
-  availableQuantity: number | null;
+  stock: number | null;
   sku: string;
 };
 
@@ -115,7 +115,7 @@ export function toClassicPriceChange(
           ? originalPrice
           : null,
       status,
-      availableQuantity:
+      stock:
         row.stock !== null && Number.isInteger(stock) && stock >= 0
           ? stock
           : null,
