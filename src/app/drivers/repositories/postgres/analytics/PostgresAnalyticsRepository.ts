@@ -12,6 +12,9 @@ import {
   IAnalyticsRepository,
   ProductLookupQuery,
   ProductPerformanceQuery,
+  ProductBySkuLite,
+  ProductsBySkuBulkQuery,
+  ProductsBySkuBulkResult,
   ProductsBySkuQuery,
   ProductVisitHistoryQuery,
   ProductVisitsBulkQuery,
@@ -1918,6 +1921,7 @@ export class PostgresAnalyticsRepository implements IAnalyticsRepository {
       category_id: string | null;
       category_path: string | null;
       price: string | null;
+      original_price: string | null;
       base_price: string | null;
       stock: number | null;
       description: string | null;
@@ -1936,6 +1940,7 @@ export class PostgresAnalyticsRepository implements IAnalyticsRepository {
         i.category_id,
         c.path AS category_path,
         i.price,
+        i.original_price,
         i.base_price,
         i.stock,
         d.description,
@@ -1971,12 +1976,74 @@ export class PostgresAnalyticsRepository implements IAnalyticsRepository {
         categoryId: row.category_id,
         categoryPath: row.category_path,
         price: row.price === null ? null : Number(row.price),
+        // Precio de lista si esta en promocion; update-catalog-meli lo usa
+        // para no recalcular la premium sobre el precio con descuento.
+        originalPrice:
+          row.original_price === null ? null : Number(row.original_price),
         basePrice: row.base_price === null ? null : Number(row.base_price),
         stock: row.stock,
         description: row.description,
         attributes: row.attributes,
         pictures: row.pictures,
       })),
+    };
+  }
+
+  /**
+   * by-sku para muchos SKUs y sin joins: update-catalog-meli solo necesita
+   * tipo, estado, precio y stock. El WHERE es el mismo de getProductsBySku con
+   * ANY, para que siga usando idx_meli_items_sku.
+   */
+  async getProductsBySkuBulk(
+    params: ProductsBySkuBulkQuery,
+  ): Promise<ProductsBySkuBulkResult> {
+    const result = await this.pool.query<{
+      item_id: string;
+      sku: string;
+      listing_type_id: string | null;
+      status: string | null;
+      price: string | null;
+      original_price: string | null;
+      stock: number | null;
+    }>(
+      `
+      SELECT
+        i.item_id,
+        COALESCE(i.seller_sku, i.seller_custom_field) AS sku,
+        i.listing_type_id,
+        i.status,
+        i.price,
+        i.original_price,
+        i.stock
+      FROM meli_items i
+      WHERE i.seller_id = $1
+        AND (
+          i.seller_sku = ANY($2::text[])
+          OR (i.seller_sku IS NULL AND i.seller_custom_field = ANY($2::text[]))
+        )
+      ORDER BY i.item_id
+      `,
+      [params.sellerId, params.skus],
+    );
+
+    const bySku = new Map<string, ProductBySkuLite[]>(
+      params.skus.map((sku) => [sku, []]),
+    );
+    for (const row of result.rows) {
+      bySku.get(row.sku)?.push({
+        itemId: row.item_id,
+        listingTypeId: row.listing_type_id,
+        status: row.status,
+        price: row.price === null ? null : Number(row.price),
+        originalPrice:
+          row.original_price === null ? null : Number(row.original_price),
+        stock: row.stock,
+      });
+    }
+
+    return {
+      sellerId: params.sellerId,
+      items: params.skus.map((sku) => ({ sku, products: bySku.get(sku)! })),
     };
   }
 

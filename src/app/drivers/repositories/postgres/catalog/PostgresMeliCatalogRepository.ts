@@ -10,6 +10,18 @@ import {
   UpsertProductsOptions,
 } from 'src/core/adapters/postgres/catalog/IUpsertMeliCatalogRepository';
 import { POSTGRES_POOL } from 'src/app/modules/database/Database.module';
+import {
+  ClassicPriceChangesLogger,
+  notifyClassicPriceChanges,
+} from 'src/core/drivers/update-catalog-meli/ClassicPriceChangesNotifier';
+import { getUpdateCatalogMeliConfig } from 'src/core/drivers/update-catalog-meli/Config/UpdateCatalogMeliConfig';
+import {
+  CLASSIC_LISTING_TYPE_ID,
+  ClassicPriceChange,
+  UpsertedItemReturning,
+  UpsertedItemRow,
+  toClassicPriceChange,
+} from 'src/core/entitis/update-catalog-meli/ClassicPriceChange';
 
 @Injectable()
 export class PostgresMeliCatalogRepository implements IUpsertMeliCatalogRepository {
@@ -388,15 +400,32 @@ export class PostgresMeliCatalogRepository implements IUpsertMeliCatalogReposito
 
     const client = await this.pool.connect();
 
+    // Por item_id: si la misma publicacion viene dos veces en el lote, vale
+    // la ultima fila guardada.
+    const savedRows = new Map<string, UpsertedItemRow>();
+
     try {
       await client.query('BEGIN');
 
+      const previous = await this.readPreviousStates(client, products);
+
       for (const product of products) {
-        await this.upsertProduct(
+        const returned = await this.upsertProduct(
           client,
           product,
           options.keepDescriptionFor?.has(product.id) ?? false,
         );
+        if (returned) {
+          const before = previous.get(returned.item_id);
+          savedRows.set(returned.item_id, {
+            ...returned,
+            // En un alta no hay fila previa: no se avisa, igual que el precio
+            status_changed: !!before && before.status !== returned.status,
+            stock_changed: !!before && before.stock !== returned.stock,
+          });
+          // Si el item se repite en el lote, el siguiente compara contra este
+          previous.set(returned.item_id, returned);
+        }
         await this.replaceAttributes(client, product);
         await this.replacePictures(client, product);
         await this.replaceVariations(client, product);
@@ -409,6 +438,90 @@ export class PostgresMeliCatalogRepository implements IUpsertMeliCatalogReposito
     } finally {
       client.release();
     }
+
+    // Recien despues del COMMIT: si se avisara antes, update-catalog-meli
+    // podria leer la clasica por by-sku con el precio viejo.
+    await this.detectClassicPriceChanges([...savedRows.values()]);
+  }
+
+  /**
+   * Estado y stock de las publicaciones del lote antes de guardarlas, para
+   * detectar si cambiaron sin agregar columnas a meli_items. Solo de las que
+   * se pueden avisar (clasicas del vendedor de update-catalog-meli): en un
+   * lote sin ninguna no se consulta nada. Una consulta por clave primaria, y
+   * solo si el aviso esta prendido.
+   */
+  private async readPreviousStates(
+    client: PoolClient,
+    products: MeliBulkProduct[],
+  ): Promise<Map<string, { status: string | null; stock: number | null }>> {
+    const previous = new Map<
+      string,
+      { status: string | null; stock: number | null }
+    >();
+    const config = getUpdateCatalogMeliConfig();
+    if (!config.enabled) return previous;
+
+    // listingTypeId es el que se va a guardar, el mismo que mira
+    // toClassicPriceChange en la fila devuelta por el upsert.
+    const itemIds = [
+      ...new Set(
+        products
+          .filter(
+            (product) =>
+              product.listingTypeId === CLASSIC_LISTING_TYPE_ID &&
+              this.getSellerId(product) === config.sellerId,
+          )
+          .map((product) => product.id),
+      ),
+    ];
+    if (!itemIds.length) return previous;
+
+    const { rows } = await client.query<{
+      item_id: string;
+      status: string | null;
+      stock: number | null;
+    }>(
+      `SELECT item_id, status, stock
+       FROM meli_items
+       WHERE seller_id = $1 AND item_id = ANY($2::text[])`,
+      [config.sellerId, itemIds],
+    );
+    for (const row of rows) {
+      previous.set(row.item_id, { status: row.status, stock: row.stock });
+    }
+
+    return previous;
+  }
+
+  private async detectClassicPriceChanges(
+    rows: UpsertedItemRow[],
+  ): Promise<void> {
+    const config = getUpdateCatalogMeliConfig();
+    if (!config.enabled) return;
+
+    const changes: ClassicPriceChange[] = [];
+    for (const row of rows) {
+      const result = toClassicPriceChange(row, config.sellerId);
+      if ('change' in result) {
+        changes.push(result.change);
+      } else if (
+        result.skipped === 'invalid-price' ||
+        result.skipped === 'missing-sku' ||
+        result.skipped === 'invalid-item-id'
+      ) {
+        ClassicPriceChangesLogger.info(
+          `skipped item=${row.item_id} reason=${result.skipped}`,
+        );
+      }
+    }
+
+    if (!changes.length) return;
+
+    ClassicPriceChangesLogger.info(
+      `detected changes=${changes.length} saved=${rows.length}`,
+    );
+    await notifyClassicPriceChanges(changes);
   }
 
   async findItemIdsWithDescription(itemIds: string[]): Promise<Set<string>> {
@@ -431,11 +544,11 @@ export class PostgresMeliCatalogRepository implements IUpsertMeliCatalogReposito
     client: PoolClient,
     product: MeliBulkProduct,
     keepDescription = false,
-  ): Promise<void> {
+  ): Promise<UpsertedItemReturning | null> {
     const sellerId = this.getSellerId(product);
     const itemId = product.id;
 
-    await client.query(
+    const { rows } = await client.query<UpsertedItemReturning>(
       `
       INSERT INTO meli_items (
         seller_id,
@@ -560,6 +673,24 @@ export class PostgresMeliCatalogRepository implements IUpsertMeliCatalogReposito
           THEN now()
           ELSE meli_items.original_price_updated_at
         END
+      -- Para el aviso a update-catalog-meli. RETURNING solo ve la fila nueva,
+      -- no la vieja: se sabe que el precio cambio porque el CASE de arriba
+      -- puso *_updated_at en now(), que es la hora de inicio de la
+      -- transaccion y no se mueve dentro de ella. En un alta quedan en NULL y
+      -- no se avisa. Estado y stock se comparan contra la fila leida antes
+      -- del upsert (readPreviousStates), sin columnas extra en meli_items.
+      RETURNING
+        seller_id,
+        item_id,
+        listing_type_id,
+        price,
+        original_price,
+        seller_sku,
+        seller_custom_field,
+        status,
+        stock,
+        COALESCE(price_updated_at = now(), false) AS price_changed,
+        COALESCE(original_price_updated_at = now(), false) AS original_price_changed
       `,
       [
         sellerId,
@@ -674,6 +805,8 @@ export class PostgresMeliCatalogRepository implements IUpsertMeliCatalogReposito
         keepDescription,
       ],
     );
+
+    return rows[0] ?? null;
   }
 
   private async replaceAttributes(

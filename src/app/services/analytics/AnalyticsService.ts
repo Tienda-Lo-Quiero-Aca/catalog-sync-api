@@ -12,12 +12,16 @@ import type {
   ProductLookupQuery,
   ProductPerformanceQuery,
   ProductPerformanceSortField,
+  ProductsBySkuBulkQuery,
   ProductsBySkuQuery,
   ProductVisitHistoryQuery,
   ProductVisitsBulkQuery,
   ProductVisitsPageQuery,
 } from 'src/core/adapters/postgres/analytics/IAnalyticsRepository';
 import { PRODUCT_PERFORMANCE_SORT_FIELDS } from 'src/core/adapters/postgres/analytics/IAnalyticsRepository';
+
+/** Igual que el lote de avisos que acepta update-catalog-meli */
+const PRODUCTS_BY_SKU_BULK_MAX = 500;
 
 @Injectable()
 export class AnalyticsService {
@@ -249,6 +253,34 @@ export class AnalyticsService {
     };
 
     return this.analyticsRepository.getProductsBySku(query);
+  }
+
+  getProductsBySkuBulk(sellerId?: unknown, skus?: unknown) {
+    const parsedSellerId = Number(sellerId);
+    if (!Number.isSafeInteger(parsedSellerId) || parsedSellerId <= 0) {
+      throw new BadRequestException('sellerId is required');
+    }
+
+    if (!Array.isArray(skus) || !skus.length) {
+      throw new BadRequestException('skus must be a non-empty array');
+    }
+    if (skus.some((sku) => typeof sku !== 'string' || !sku.trim())) {
+      throw new BadRequestException('skus must be non-empty strings');
+    }
+
+    const parsedSkus = [...new Set(skus.map((sku: string) => sku.trim()))];
+    if (parsedSkus.length > PRODUCTS_BY_SKU_BULK_MAX) {
+      throw new BadRequestException(
+        `skus max length is ${PRODUCTS_BY_SKU_BULK_MAX}`,
+      );
+    }
+
+    const query: ProductsBySkuBulkQuery = {
+      sellerId: parsedSellerId,
+      skus: parsedSkus,
+    };
+
+    return this.analyticsRepository.getProductsBySkuBulk(query);
   }
 
   getProductsVisitsBulk(ids?: unknown) {
