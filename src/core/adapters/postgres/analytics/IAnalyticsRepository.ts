@@ -147,6 +147,30 @@ export type ProductsBySkuBulkResult = {
   items: { sku: string; products: ProductBySkuLite[] }[];
 };
 
+export type ClassicsPageQuery = {
+  sellerId: number;
+  limit: number;
+  afterItemId?: string;
+};
+
+/** Clasica (gold_special) activa o pausada, con SKU */
+export type ClassicListing = {
+  itemId: string;
+  sku: string;
+  price: number | null;
+  originalPrice: number | null;
+  status: string;
+  stock: number | null;
+};
+
+export type ClassicsPageResult = {
+  sellerId: number;
+  limit: number;
+  count: number;
+  nextCursor: string | null;
+  items: ClassicListing[];
+};
+
 export type ProductVisitsBulkQuery = {
   itemIds: string[];
 };
@@ -196,6 +220,7 @@ export interface IAnalyticsRepository {
   getProductsBySkuBulk(
     params: ProductsBySkuBulkQuery,
   ): Promise<ProductsBySkuBulkResult>;
+  getClassicsPage(params: ClassicsPageQuery): Promise<ClassicsPageResult>;
   getProductsVisitsBulk(params: ProductVisitsBulkQuery): Promise<unknown>;
   getProductsVisitsPage(params: ProductVisitsPageQuery): Promise<unknown>;
   getProductsVisitHistory(params: ProductVisitHistoryQuery): Promise<unknown>;

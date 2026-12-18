@@ -93,6 +93,40 @@ export class AnalyticsProductsController {
     return this.service.getProductsBySkuBulk(body?.sellerId, body?.skus);
   }
 
+  @Get('classics')
+  @UseGuards(InternalApiKeyGuard)
+  @ApiSecurity('internal-api-key')
+  @ApiOperation({
+    summary: 'Clasicas activas o pausadas con SKU, paginadas por cursor',
+    description:
+      'Lee meli_items directamente: publicaciones gold_special en estado active o paused y con SKU, ordenadas por itemId. Para la pagina siguiente se pasa como cursor el nextCursor de la respuesta; nextCursor viene en null en la ultima pagina. Lo usa update-catalog-meli para recalcular todas las premiums. Requiere el header x-internal-api-key.',
+  })
+  @ApiQuery({
+    name: 'sellerId',
+    required: true,
+    description: 'Seller de Mercado Libre',
+    example: 1757836744,
+  })
+  @ApiQuery({
+    name: 'cursor',
+    required: false,
+    description: 'nextCursor de la pagina anterior. Vacio para la primera',
+    example: 'MLA2123701287',
+  })
+  @ApiQuery({
+    name: 'limit',
+    required: false,
+    description: 'Entre 1 y 1000. Default 500',
+    example: 500,
+  })
+  classics(
+    @Query('sellerId') sellerId?: string,
+    @Query('cursor') cursor?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.service.getClassicsPage({ sellerId, cursor, limit });
+  }
+
   @Get('visit-history')
   @UseGuards(InternalApiKeyGuard)
   @ApiSecurity('internal-api-key')
