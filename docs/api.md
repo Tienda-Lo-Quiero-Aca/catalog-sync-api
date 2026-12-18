@@ -128,6 +128,37 @@ curl -s -X POST -H "x-internal-api-key: $INTERNAL_API_KEY" -H "Content-Type: app
 
 Devuelve un elemento por SKU pedido, en el mismo orden. Un SKU sin publicaciones viene con `products` vacío.
 
+### Clásicas, paginadas
+
+🔒 `GET /analytics/products/classics`
+
+Publicaciones `gold_special` en estado `active` o `paused` y con SKU, ordenadas por `itemId`. Lee `meli_items` directamente. Lo usa update-catalog-meli para recalcular todas las premiums.
+
+| Parámetro | | Detalle |
+|---|---|---|
+| `sellerId` | obligatorio | Vendedor. |
+| `cursor` | | El `nextCursor` de la página anterior. Vacío para la primera. |
+| `limit` | 500 | Entre 1 y 1000. |
+
+```bash
+curl -s -H "x-internal-api-key: $INTERNAL_API_KEY" \
+  "$BASE/analytics/products/classics?sellerId=1757836744&limit=500"
+```
+
+```json
+{
+  "sellerId": 1757836744,
+  "limit": 500,
+  "count": 500,
+  "nextCursor": "MLA2123701287",
+  "items": [
+    { "itemId": "MLA1000000001", "sku": "B0C33CHG99", "price": 404999, "originalPrice": null, "status": "active", "stock": 3 }
+  ]
+}
+```
+
+La paginación es por cursor y no por offset, porque `meli_items` tiene millones de filas. `nextCursor` viene en `null` en la última página.
+
 ### Performance cruzada
 
 `GET /analytics/products/performance`
