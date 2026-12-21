@@ -288,6 +288,8 @@ export class AnalyticsService {
     sellerId?: string;
     cursor?: string;
     limit?: string;
+    updatedSince?: string;
+    priceUpdatedSince?: string;
   }) {
     const parsedSellerId = Number(params.sellerId);
     if (!Number.isSafeInteger(parsedSellerId) || parsedSellerId <= 0) {
@@ -303,6 +305,11 @@ export class AnalyticsService {
         integer: true,
       }),
       afterItemId: this.parseText(params.cursor),
+      updatedSince: this.parseDate(params.updatedSince, 'updatedSince'),
+      priceUpdatedSince: this.parseDate(
+        params.priceUpdatedSince,
+        'priceUpdatedSince',
+      ),
     };
 
     return this.analyticsRepository.getClassicsPage(query);

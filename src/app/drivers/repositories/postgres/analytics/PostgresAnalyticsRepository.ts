@@ -2059,6 +2059,30 @@ export class PostgresAnalyticsRepository implements IAnalyticsRepository {
   async getClassicsPage(
     params: ClassicsPageQuery,
   ): Promise<ClassicsPageResult> {
+    const values: unknown[] = [
+      params.sellerId,
+      params.afterItemId ?? null,
+      params.limit + 1,
+    ];
+    // El filtro de fechas se arma solo si viene alguno: sin filtros el SQL
+    // queda igual al de siempre. Ninguna de estas columnas tiene indice, asi
+    // que con filtro se sigue recorriendo meli_items_pkey y se descartan mas
+    // filas por pagina
+    const since: string[] = [];
+    if (params.updatedSince) {
+      values.push(params.updatedSince);
+      since.push(`i.updated_at >= $${values.length}::timestamptz`);
+    }
+    if (params.priceUpdatedSince) {
+      values.push(params.priceUpdatedSince);
+      const p = `$${values.length}::timestamptz`;
+      since.push(
+        `i.price_updated_at >= ${p}`,
+        `i.original_price_updated_at >= ${p}`,
+      );
+    }
+    const sinceFilter = since.length ? `AND (${since.join(' OR ')})` : '';
+
     const result = await this.pool.query<{
       item_id: string;
       sku: string;
@@ -2082,10 +2106,11 @@ export class PostgresAnalyticsRepository implements IAnalyticsRepository {
         AND i.status IN ('active', 'paused')
         AND COALESCE(i.seller_sku, i.seller_custom_field) IS NOT NULL
         AND COALESCE(i.seller_sku, i.seller_custom_field) <> ''
+        ${sinceFilter}
       ORDER BY i.item_id
       LIMIT $3
       `,
-      [params.sellerId, params.afterItemId ?? null, params.limit + 1],
+      values,
     );
 
     const hasNext = result.rows.length > params.limit;

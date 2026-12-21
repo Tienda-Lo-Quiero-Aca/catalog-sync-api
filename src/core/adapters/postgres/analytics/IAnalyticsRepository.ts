@@ -151,6 +151,13 @@ export type ClassicsPageQuery = {
   sellerId: number;
   limit: number;
   afterItemId?: string;
+  // Filtros de fecha, opcionales (ISO). Si vienen los dos se combinan con
+  // OR: entra la clasica que cumpla cualquiera. Sin ninguno, la consulta es
+  // la de siempre.
+  /** updated_at: se mueve en cada resincronizacion, cambie algo o no */
+  updatedSince?: string;
+  /** price_updated_at u original_price_updated_at: solo cuando el valor cambia */
+  priceUpdatedSince?: string;
 };
 
 /** Clasica (gold_special) activa o pausada, con SKU */

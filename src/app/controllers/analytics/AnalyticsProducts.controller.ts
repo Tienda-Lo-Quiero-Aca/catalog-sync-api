@@ -119,12 +119,32 @@ export class AnalyticsProductsController {
     description: 'Entre 1 y 1000. Default 500',
     example: 500,
   })
+  @ApiQuery({
+    name: 'updatedSince',
+    required: false,
+    description:
+      'Solo las clasicas con updated_at desde esta fecha, ISO (ej. 2026-12-20T00:00:00-03:00). Vacio: sin filtro. Ojo: updated_at se mueve en cada resincronizacion, aunque no cambie nada. Si se manda junto con priceUpdatedSince, se combinan con OR',
+  })
+  @ApiQuery({
+    name: 'priceUpdatedSince',
+    required: false,
+    description:
+      'Solo las clasicas cuyo precio u original_price cambio desde esta fecha, ISO (ej. 2026-12-20T00:00:00-03:00): mira price_updated_at y original_price_updated_at. Vacio: sin filtro. Si se manda junto con updatedSince, se combinan con OR',
+  })
   classics(
     @Query('sellerId') sellerId?: string,
     @Query('cursor') cursor?: string,
     @Query('limit') limit?: string,
+    @Query('updatedSince') updatedSince?: string,
+    @Query('priceUpdatedSince') priceUpdatedSince?: string,
   ) {
-    return this.service.getClassicsPage({ sellerId, cursor, limit });
+    return this.service.getClassicsPage({
+      sellerId,
+      cursor,
+      limit,
+      updatedSince,
+      priceUpdatedSince,
+    });
   }
 
   @Get('visit-history')

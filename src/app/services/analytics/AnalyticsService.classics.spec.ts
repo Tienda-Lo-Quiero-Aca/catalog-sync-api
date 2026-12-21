@@ -26,6 +26,8 @@ describe('AnalyticsService.getClassicsPage', () => {
       sellerId: 1757836744,
       limit: 500,
       afterItemId: undefined,
+      updatedSince: undefined,
+      priceUpdatedSince: undefined,
     });
   });
 
@@ -42,6 +44,8 @@ describe('AnalyticsService.getClassicsPage', () => {
       sellerId: 1757836744,
       limit: 1000,
       afterItemId: 'MLA123',
+      updatedSince: undefined,
+      priceUpdatedSince: undefined,
     });
   });
 
@@ -61,4 +65,31 @@ describe('AnalyticsService.getClassicsPage', () => {
       service.getClassicsPage({ sellerId: '1757836744', limit }),
     ).toThrow(BadRequestException);
   });
+
+  it('pasa los filtros de fecha', async () => {
+    const { service, getClassicsPage } = serviceWith();
+
+    await service.getClassicsPage({
+      sellerId: '1757836744',
+      updatedSince: '2026-12-19',
+      priceUpdatedSince: '2026-12-20T00:00:00-03:00',
+    });
+
+    expect(getClassicsPage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        updatedSince: '2026-12-19',
+        priceUpdatedSince: '2026-12-20T00:00:00-03:00',
+      }),
+    );
+  });
+
+  it.each(['updatedSince', 'priceUpdatedSince'])(
+    'rechaza %s invalido',
+    (field) => {
+      const { service } = serviceWith();
+      expect(() =>
+        service.getClassicsPage({ sellerId: '1757836744', [field]: 'ayer' }),
+      ).toThrow(BadRequestException);
+    },
+  );
 });

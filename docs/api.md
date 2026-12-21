@@ -139,6 +139,10 @@ Publicaciones `gold_special` en estado `active` o `paused` y con SKU, ordenadas 
 | `sellerId` | obligatorio | Vendedor. |
 | `cursor` | | El `nextCursor` de la página anterior. Vacío para la primera. |
 | `limit` | 500 | Entre 1 y 1000. |
+| `updatedSince` | | Fecha ISO. Solo las clásicas con `updated_at` desde esa fecha. `updated_at` se mueve en cada resincronización, aunque no cambie nada. |
+| `priceUpdatedSince` | | Fecha ISO. Solo las clásicas cuyo `price` u `original_price` cambió desde esa fecha (`price_updated_at` u `original_price_updated_at`). |
+
+Si se mandan `updatedSince` y `priceUpdatedSince` juntos, se combinan con OR. Sin ninguno, la consulta es la misma de siempre. Esas columnas no tienen índice: con filtro se sigue recorriendo `meli_items_pkey` y cada página descarta más filas.
 
 ```bash
 curl -s -H "x-internal-api-key: $INTERNAL_API_KEY" \
