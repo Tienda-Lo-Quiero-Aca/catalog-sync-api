@@ -13,6 +13,7 @@ import type {
   ProductPerformanceQuery,
   ProductPerformanceSortField,
   ProductsBySkuBulkQuery,
+  ClassicsPageQuery,
   ProductsBySkuQuery,
   ProductVisitHistoryQuery,
   ProductVisitsBulkQuery,
@@ -281,6 +282,37 @@ export class AnalyticsService {
     };
 
     return this.analyticsRepository.getProductsBySkuBulk(query);
+  }
+
+  getClassicsPage(params: {
+    sellerId?: string;
+    cursor?: string;
+    limit?: string;
+    updatedSince?: string;
+    priceUpdatedSince?: string;
+  }) {
+    const parsedSellerId = Number(params.sellerId);
+    if (!Number.isSafeInteger(parsedSellerId) || parsedSellerId <= 0) {
+      throw new BadRequestException('sellerId is required');
+    }
+
+    const query: ClassicsPageQuery = {
+      sellerId: parsedSellerId,
+      limit: this.parseNumber(params.limit, 'limit', {
+        defaultValue: 500,
+        min: 1,
+        max: 1000,
+        integer: true,
+      }),
+      afterItemId: this.parseText(params.cursor),
+      updatedSince: this.parseDate(params.updatedSince, 'updatedSince'),
+      priceUpdatedSince: this.parseDate(
+        params.priceUpdatedSince,
+        'priceUpdatedSince',
+      ),
+    };
+
+    return this.analyticsRepository.getClassicsPage(query);
   }
 
   getProductsVisitsBulk(ids?: unknown) {

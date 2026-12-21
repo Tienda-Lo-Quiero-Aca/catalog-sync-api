@@ -15,6 +15,8 @@ import {
   ProductBySkuLite,
   ProductsBySkuBulkQuery,
   ProductsBySkuBulkResult,
+  ClassicsPageQuery,
+  ClassicsPageResult,
   ProductsBySkuQuery,
   ProductVisitHistoryQuery,
   ProductVisitsBulkQuery,
@@ -2044,6 +2046,90 @@ export class PostgresAnalyticsRepository implements IAnalyticsRepository {
     return {
       sellerId: params.sellerId,
       items: params.skus.map((sku) => ({ sku, products: bySku.get(sku)! })),
+    };
+  }
+
+  /**
+   * Clasicas activas o pausadas con SKU, paginadas por cursor (item_id) para
+   * que update-catalog-meli recalcule todas las premiums. Cursor y no offset
+   * porque meli_items tiene millones de filas: recorre meli_items_pkey
+   * (seller_id, item_id) desde el cursor, ya ordenado, y filtra tipo, estado y SKU.
+   * Pide limit + 1 filas para saber si hay otra pagina sin una consulta mas.
+   */
+  async getClassicsPage(
+    params: ClassicsPageQuery,
+  ): Promise<ClassicsPageResult> {
+    const values: unknown[] = [
+      params.sellerId,
+      params.afterItemId ?? null,
+      params.limit + 1,
+    ];
+    // El filtro de fechas se arma solo si viene alguno: sin filtros el SQL
+    // queda igual al de siempre. Ninguna de estas columnas tiene indice, asi
+    // que con filtro se sigue recorriendo meli_items_pkey y se descartan mas
+    // filas por pagina
+    const since: string[] = [];
+    if (params.updatedSince) {
+      values.push(params.updatedSince);
+      since.push(`i.updated_at >= $${values.length}::timestamptz`);
+    }
+    if (params.priceUpdatedSince) {
+      values.push(params.priceUpdatedSince);
+      const p = `$${values.length}::timestamptz`;
+      since.push(
+        `i.price_updated_at >= ${p}`,
+        `i.original_price_updated_at >= ${p}`,
+      );
+    }
+    const sinceFilter = since.length ? `AND (${since.join(' OR ')})` : '';
+
+    const result = await this.pool.query<{
+      item_id: string;
+      sku: string;
+      status: string;
+      price: string | null;
+      original_price: string | null;
+      stock: number | null;
+    }>(
+      `
+      SELECT
+        i.item_id,
+        COALESCE(i.seller_sku, i.seller_custom_field) AS sku,
+        i.status,
+        i.price,
+        i.original_price,
+        i.stock
+      FROM meli_items i
+      WHERE i.seller_id = $1
+        AND ($2::text IS NULL OR i.item_id > $2)
+        AND i.listing_type_id = 'gold_special'
+        AND i.status IN ('active', 'paused')
+        AND COALESCE(i.seller_sku, i.seller_custom_field) IS NOT NULL
+        AND COALESCE(i.seller_sku, i.seller_custom_field) <> ''
+        ${sinceFilter}
+      ORDER BY i.item_id
+      LIMIT $3
+      `,
+      values,
+    );
+
+    const hasNext = result.rows.length > params.limit;
+    const rows = hasNext ? result.rows.slice(0, params.limit) : result.rows;
+
+    return {
+      sellerId: params.sellerId,
+      limit: params.limit,
+      count: rows.length,
+      nextCursor: hasNext ? rows[rows.length - 1].item_id : null,
+      items: rows.map((row) => ({
+        itemId: row.item_id,
+        sku: row.sku,
+        price: row.price === null ? null : Number(row.price),
+        originalPrice:
+          row.original_price === null ? null : Number(row.original_price),
+        status: row.status,
+        stock: row.stock,
+      })),
     };
   }
 

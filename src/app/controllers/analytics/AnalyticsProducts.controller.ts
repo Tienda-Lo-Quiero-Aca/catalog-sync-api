@@ -93,6 +93,60 @@ export class AnalyticsProductsController {
     return this.service.getProductsBySkuBulk(body?.sellerId, body?.skus);
   }
 
+  @Get('classics')
+  @UseGuards(InternalApiKeyGuard)
+  @ApiSecurity('internal-api-key')
+  @ApiOperation({
+    summary: 'Clasicas activas o pausadas con SKU, paginadas por cursor',
+    description:
+      'Lee meli_items directamente: publicaciones gold_special en estado active o paused y con SKU, ordenadas por itemId. Para la pagina siguiente se pasa como cursor el nextCursor de la respuesta; nextCursor viene en null en la ultima pagina. Lo usa update-catalog-meli para recalcular todas las premiums. Requiere el header x-internal-api-key.',
+  })
+  @ApiQuery({
+    name: 'sellerId',
+    required: true,
+    description: 'Seller de Mercado Libre',
+    example: 1757836744,
+  })
+  @ApiQuery({
+    name: 'cursor',
+    required: false,
+    description: 'nextCursor de la pagina anterior. Vacio para la primera',
+    example: 'MLA2123701287',
+  })
+  @ApiQuery({
+    name: 'limit',
+    required: false,
+    description: 'Entre 1 y 1000. Default 500',
+    example: 500,
+  })
+  @ApiQuery({
+    name: 'updatedSince',
+    required: false,
+    description:
+      'Solo las clasicas con updated_at desde esta fecha, ISO (ej. 2026-12-20T00:00:00-03:00). Vacio: sin filtro. Ojo: updated_at se mueve en cada resincronizacion, aunque no cambie nada. Si se manda junto con priceUpdatedSince, se combinan con OR',
+  })
+  @ApiQuery({
+    name: 'priceUpdatedSince',
+    required: false,
+    description:
+      'Solo las clasicas cuyo precio u original_price cambio desde esta fecha, ISO (ej. 2026-12-20T00:00:00-03:00): mira price_updated_at y original_price_updated_at. Vacio: sin filtro. Si se manda junto con updatedSince, se combinan con OR',
+  })
+  classics(
+    @Query('sellerId') sellerId?: string,
+    @Query('cursor') cursor?: string,
+    @Query('limit') limit?: string,
+    @Query('updatedSince') updatedSince?: string,
+    @Query('priceUpdatedSince') priceUpdatedSince?: string,
+  ) {
+    return this.service.getClassicsPage({
+      sellerId,
+      cursor,
+      limit,
+      updatedSince,
+      priceUpdatedSince,
+    });
+  }
+
   @Get('visit-history')
   @UseGuards(InternalApiKeyGuard)
   @ApiSecurity('internal-api-key')
