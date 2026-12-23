@@ -19,8 +19,10 @@ import { getUpdateCatalogMeliConfig } from 'src/core/drivers/update-catalog-meli
 import {
   CLASSIC_LISTING_TYPE_ID,
   ClassicPriceChange,
+  PREMIUM_LISTING_TYPE_ID,
   UpsertedItemReturning,
   UpsertedItemRow,
+  returningPremiumSku,
   toClassicPriceChange,
 } from 'src/core/entitis/update-catalog-meli/ClassicPriceChange';
 
@@ -404,6 +406,8 @@ export class PostgresMeliCatalogRepository implements IUpsertMeliCatalogReposito
     // Por item_id: si la misma publicacion viene dos veces en el lote, vale
     // la ultima fila guardada.
     const savedRows = new Map<string, UpsertedItemRow>();
+    const returningPremiumSkus = new Set<string>();
+    const config = getUpdateCatalogMeliConfig();
 
     try {
       await client.query('BEGIN');
@@ -424,6 +428,14 @@ export class PostgresMeliCatalogRepository implements IUpsertMeliCatalogReposito
             status_changed: !!before && before.status !== returned.status,
             stock_changed: !!before && before.stock !== returned.stock,
           });
+          if (config.enabled) {
+            const sku = returningPremiumSku(
+              returned,
+              before?.status,
+              config.sellerId,
+            );
+            if (sku) returningPremiumSkus.add(sku);
+          }
           // Si el item se repite en el lote, el siguiente compara contra este
           previous.set(returned.item_id, returned);
         }
@@ -442,14 +454,17 @@ export class PostgresMeliCatalogRepository implements IUpsertMeliCatalogReposito
 
     // Recien despues del COMMIT: si se avisara antes, update-catalog-meli
     // podria leer la clasica por by-sku con el precio viejo.
-    await this.detectClassicPriceChanges([...savedRows.values()]);
+    await this.detectClassicPriceChanges(
+      [...savedRows.values()],
+      [...returningPremiumSkus],
+    );
   }
 
   /**
    * Estado y stock de las publicaciones del lote antes de guardarlas, para
    * detectar si cambiaron sin agregar columnas a meli_items. Solo de las que
-   * se pueden avisar (clasicas del vendedor de update-catalog-meli): en un
-   * lote sin ninguna no se consulta nada. Una consulta por clave primaria, y
+   * se pueden avisar (clasicas y premium del vendedor de
+   * update-catalog-meli): en un lote sin ninguna no se consulta nada. Una consulta por clave primaria, y
    * solo si el aviso esta prendido.
    */
   private async readPreviousStates(
@@ -463,14 +478,15 @@ export class PostgresMeliCatalogRepository implements IUpsertMeliCatalogReposito
     const config = getUpdateCatalogMeliConfig();
     if (!config.enabled) return previous;
 
-    // listingTypeId es el que se va a guardar, el mismo que mira
-    // toClassicPriceChange en la fila devuelta por el upsert.
+    // listingTypeId es el que se va a guardar, el mismo que miran
+    // toClassicPriceChange y returningPremiumSku en la fila devuelta por el upsert.
     const itemIds = [
       ...new Set(
         products
           .filter(
             (product) =>
-              product.listingTypeId === CLASSIC_LISTING_TYPE_ID &&
+              (product.listingTypeId === CLASSIC_LISTING_TYPE_ID ||
+                product.listingTypeId === PREMIUM_LISTING_TYPE_ID) &&
               this.getSellerId(product) === config.sellerId,
           )
           .map((product) => product.id),
@@ -497,6 +513,7 @@ export class PostgresMeliCatalogRepository implements IUpsertMeliCatalogReposito
 
   private async detectClassicPriceChanges(
     rows: UpsertedItemRow[],
+    returningPremiumSkus: string[],
   ): Promise<void> {
     const config = getUpdateCatalogMeliConfig();
     if (!config.enabled) return;
@@ -517,12 +534,74 @@ export class PostgresMeliCatalogRepository implements IUpsertMeliCatalogReposito
       }
     }
 
+    // Con un aviso por SKU alcanza: no se repite el que ya sale por un cambio
+    // de su clasica
+    const notifiedSkus = new Set(changes.map((change) => change.sku));
+    const ofReturningPremiums = await this.findClassicsToNotify(
+      returningPremiumSkus.filter((sku) => !notifiedSkus.has(sku.trim())),
+      config.sellerId,
+    );
+    changes.push(...ofReturningPremiums);
+
     if (!changes.length) return;
 
     ClassicPriceChangesLogger.info(
-      `detected changes=${changes.length} saved=${rows.length}`,
+      `detected changes=${changes.length} saved=${rows.length} ` +
+        `returningPremiums=${ofReturningPremiums.length}`,
     );
     await notifyClassicPriceChanges(changes);
+  }
+
+  /**
+   * Una clasica por SKU, para avisar que su premium volvio. Prefiere una activa
+   * o pausada: son las que cuentan para update-catalog-meli.
+   *
+   * Best effort como el aviso: el lote ya esta guardado, asi que un error solo
+   * se loguea. El WHERE es el de getProductsBySkuBulk, para usar
+   * idx_meli_items_sku.
+   */
+  private async findClassicsToNotify(
+    skus: string[],
+    sellerId: number,
+  ): Promise<ClassicPriceChange[]> {
+    if (!skus.length) return [];
+
+    try {
+      const { rows } = await this.pool.query<UpsertedItemReturning>(
+        `
+        SELECT DISTINCT ON (COALESCE(i.seller_sku, i.seller_custom_field))
+          i.seller_id, i.item_id, i.listing_type_id, i.price, i.original_price,
+          i.seller_sku, i.seller_custom_field, i.status, i.stock
+        FROM meli_items i
+        WHERE i.seller_id = $1
+          AND i.listing_type_id = $3
+          AND (
+            i.seller_sku = ANY($2::text[])
+            OR (i.seller_sku IS NULL AND i.seller_custom_field = ANY($2::text[]))
+          )
+        ORDER BY
+          COALESCE(i.seller_sku, i.seller_custom_field),
+          COALESCE(i.status IN ('active', 'paused'), false) DESC,
+          i.item_id DESC
+        `,
+        [sellerId, skus, CLASSIC_LISTING_TYPE_ID],
+      );
+
+      return rows.flatMap((row) => {
+        // La clasica no cambio: se avisa igual, como si cambiara el estado
+        const result = toClassicPriceChange(
+          { ...row, status_changed: true, stock_changed: false },
+          sellerId,
+        );
+        return 'change' in result ? [result.change] : [];
+      });
+    } catch (error) {
+      ClassicPriceChangesLogger.error(
+        `returning premiums lookup failed skus=${skus.join(',')}`,
+        error,
+      );
+      return [];
+    }
   }
 
   /**
