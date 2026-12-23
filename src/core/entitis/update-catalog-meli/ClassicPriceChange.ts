@@ -46,6 +46,10 @@ export type UpsertedItemReturning = Omit<
 >;
 
 export const CLASSIC_LISTING_TYPE_ID = 'gold_special';
+export const PREMIUM_LISTING_TYPE_ID = 'gold_pro';
+
+/** Estados en los que update-catalog-meli puede actualizar una premium */
+const SYNCABLE_STATUSES = ['active', 'paused'];
 
 /** Maximo de items por request que acepta update-catalog-meli. */
 export const MAX_CLASSIC_CHANGES_PER_REQUEST = 500;
@@ -122,3 +126,31 @@ export function toClassicPriceChange(
     },
   };
 }
+
+/**
+ * SKU de una premium que vuelve a estar activa o pausada (salio de revision,
+ * se reabrio) o que es nueva; null si no es el caso. Mientras no estaba
+ * disponible update-catalog-meli no la pudo actualizar, asi que puede tener
+ * precio y stock viejos: hay que avisar su clasica aunque no haya cambiado.
+ *
+ * Pasar de activa a pausada, o al reves, no cuenta: lo hace el propio
+ * update-catalog-meli y avisarlo armaria un circulo.
+ *
+ * previousStatus es el de antes de guardar; null o undefined si no habia fila
+ * o todavia no tenia detalle.
+ */
+export function returningPremiumSku(
+  row: UpsertedItemReturning,
+  previousStatus: string | null | undefined,
+  sellerId: number,
+): string | null {
+  if (row.listing_type_id !== PREMIUM_LISTING_TYPE_ID) return null;
+  if (Number(row.seller_id) !== sellerId) return null;
+  if (!isSyncable(row.status) || isSyncable(previousStatus)) return null;
+  // Sin recortar: es la clave con la que se busca la clasica en meli_items
+  const sku = row.seller_sku ?? row.seller_custom_field;
+  return sku?.trim() ? sku : null;
+}
+
+const isSyncable = (status: string | null | undefined): boolean =>
+  !!status && SYNCABLE_STATUSES.includes(status);

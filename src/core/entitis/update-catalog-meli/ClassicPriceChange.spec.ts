@@ -1,4 +1,8 @@
-import { toClassicPriceChange, UpsertedItemRow } from './ClassicPriceChange';
+import {
+  returningPremiumSku,
+  toClassicPriceChange,
+  UpsertedItemRow,
+} from './ClassicPriceChange';
 
 /** Una clasica cuyo precio acaba de cambiar; cada test pisa lo que le importa. */
 const row = (overrides: Partial<UpsertedItemRow> = {}): UpsertedItemRow => ({
@@ -116,5 +120,45 @@ describe('toClassicPriceChange', () => {
     expect(
       toClassicPriceChange(row({ original_price: '0' }), SELLER),
     ).toMatchObject({ change: { originalPrice: null } });
+  });
+});
+
+describe('returningPremiumSku', () => {
+  const premium = (overrides: Partial<UpsertedItemRow> = {}) =>
+    row({ listing_type_id: 'gold_pro', ...overrides });
+
+  it.each(['under_review', 'inactive', 'closed', null, undefined])(
+    'devuelve el SKU de una premium que pasa de %s a activa o pausada',
+    (previous) => {
+      expect(returningPremiumSku(premium(), previous, SELLER)).toBe('SKU-1');
+      expect(
+        returningPremiumSku(premium({ status: 'paused' }), previous, SELLER),
+      ).toBe('SKU-1');
+    },
+  );
+
+  it.each(['active', 'paused'])(
+    'no cuenta si ya estaba %s: lo cambia el propio update-catalog-meli',
+    (previous) => {
+      expect(returningPremiumSku(premium(), previous, SELLER)).toBeNull();
+    },
+  );
+
+  it('no cuenta si no es premium, no vuelve, es de otro vendedor o no tiene SKU', () => {
+    const from = 'under_review';
+    expect(returningPremiumSku(row(), from, SELLER)).toBeNull();
+    expect(
+      returningPremiumSku(premium({ status: 'closed' }), from, SELLER),
+    ).toBeNull();
+    expect(
+      returningPremiumSku(premium({ seller_id: '1' }), from, SELLER),
+    ).toBeNull();
+    expect(
+      returningPremiumSku(
+        premium({ seller_sku: null, seller_custom_field: ' ' }),
+        from,
+        SELLER,
+      ),
+    ).toBeNull();
   });
 });

@@ -32,7 +32,11 @@ Para publicar un cambio de **texto de la documentación** alcanza con `git pull`
 
 ### Aviso a update-catalog-meli
 
-Cuando se guarda una clásica (`gold_special`) cuyo precio, precio de lista, estado o stock cambió, se le avisa a update-catalog-meli para que actualice la premium del mismo SKU. Pasa tanto en el webhook como en los backfills. El aviso queda apagado si falta cualquiera de estas variables:
+Cuando se guarda una clásica (`gold_special`) cuyo precio, precio de lista, estado o stock cambió, se le avisa a update-catalog-meli para que actualice la premium del mismo SKU. Pasa tanto en el webhook como en los backfills.
+
+También se avisa la clásica, aunque no haya cambiado, cuando su premium (`gold_pro`) vuelve a estar activa o pausada (salió de revisión, se reabrió) o es nueva: mientras no estaba disponible no se pudo actualizar y puede tener precio y stock viejos. Va una clásica por SKU, con preferencia por una activa o pausada. Pasar de activa a pausada, o al revés, no cuenta.
+
+El aviso queda apagado si falta cualquiera de estas variables:
 
 | Variable | Detalle |
 |---|---|
