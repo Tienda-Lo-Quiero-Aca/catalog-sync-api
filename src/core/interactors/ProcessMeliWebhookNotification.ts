@@ -3,6 +3,7 @@ import type { IMeliHttpClient } from 'src/core/adapters/mercadolibre-api/http/IM
 import type {
   IUpsertMeliCatalogRepository,
   MeliBulkProduct,
+  MeliSalePrice,
 } from 'src/core/adapters/postgres/catalog/IUpsertMeliCatalogRepository';
 import type { MeliWebhookPayload } from 'src/app/drivers/repositories/processBull/webhooks/MeliWebhook.queue';
 import {
@@ -13,7 +14,10 @@ import { MeliWebhookLogger } from 'src/app/drivers/repositories/processBull/webh
 
 import { QUEUE_RETENTION } from 'src/app/drivers/repositories/processBull/queue.retention';
 import { extractMeliItemId } from 'src/core/entitis/mercadolibre-api/MeliItemId';
-import { MELI_REFETCH_TOPICS } from 'src/core/entitis/mercadolibre-api/MeliWebhookTopics';
+import {
+  MELI_PRICE_TOPICS,
+  MELI_REFETCH_TOPICS,
+} from 'src/core/entitis/mercadolibre-api/MeliWebhookTopics';
 type PendingNotification = {
   itemId: string;
   payload: MeliWebhookPayload;
@@ -69,6 +73,15 @@ export class ProcessMeliWebhookNotification {
    */
   private static readonly EMPTY_BULK_IS_FAILURE =
     (process.env.MELI_EMPTY_BULK_IS_FAILURE ?? 'true') !== 'false';
+
+  /**
+   * Pedir el precio que paga el comprador en los avisos de precio
+   * (items_prices, public_offers). Se apaga con
+   * MELI_WEBHOOK_SALE_PRICES=false, sin deploy: esos avisos vuelven a releer
+   * solo /items, como antes.
+   */
+  private static readonly SALE_PRICES_ENABLED =
+    (process.env.MELI_WEBHOOK_SALE_PRICES ?? 'true') !== 'false';
 
   private pending: PendingNotification[] = [];
   private timer: NodeJS.Timeout | null = null;
@@ -216,10 +229,6 @@ export class ProcessMeliWebhookNotification {
         });
         await this.enqueueOrders(products, batch);
       }
-
-      MeliWebhookLogger.processing(
-        `synced batch items=${itemIds.length} products=${products.length} notifications=${batch.length} failed=${failedIds.size}`,
-      );
     } catch (error) {
       // Fallo el upsert: eso si es reintentable para todo el lote.
       MeliWebhookLogger.error(
@@ -230,13 +239,88 @@ export class ProcessMeliWebhookNotification {
       return;
     }
 
+    /**
+     * Va despues del upsert: una publicacion nueva tiene que existir en
+     * meli_items para que el UPDATE la encuentre. Solo se piden las que
+     * /items devolvio; si el bulk fallo, el aviso ya se reintenta entero.
+     */
+    const salePriceFailure = await this.syncSalePrices(
+      batch,
+      new Set(products.map((product) => product.id)),
+      failedIds,
+    );
+
+    MeliWebhookLogger.processing(
+      `synced batch items=${itemIds.length} products=${products.length} notifications=${batch.length} failed=${failedIds.size} salePriceFailed=${salePriceFailure?.itemIds.size ?? 0}`,
+    );
+
     batch.forEach((entry) => {
       if (failedIds.has(entry.itemId)) {
         entry.reject(lastError);
         return;
       }
+      // Solo el aviso de precio se reintenta: el de stock ya quedo guardado
+      if (
+        salePriceFailure?.itemIds.has(entry.itemId) &&
+        MELI_PRICE_TOPICS.has(entry.payload.topic)
+      ) {
+        entry.reject(salePriceFailure.error);
+        return;
+      }
       entry.resolve();
     });
+  }
+
+  /**
+   * Pide /meli/products/sale-prices para los avisos de precio del lote y lo
+   * guarda. Devuelve los ids que hay que reintentar, o null si salio todo.
+   *
+   * Mismo contrato que el bulk: un 200 trae todas las que existen, y una que
+   * falta es una publicacion que Mercado Libre confirma que no existe.
+   */
+  private async syncSalePrices(
+    batch: PendingNotification[],
+    fetchedIds: Set<string>,
+    failedIds: Set<string>,
+  ): Promise<{ itemIds: Set<string>; error: unknown } | null> {
+    if (!ProcessMeliWebhookNotification.SALE_PRICES_ENABLED) return null;
+
+    const priceIds = [
+      ...new Set(
+        batch
+          .filter((entry) => MELI_PRICE_TOPICS.has(entry.payload.topic))
+          .map((entry) => entry.itemId)
+          .filter((itemId) => fetchedIds.has(itemId) && !failedIds.has(itemId)),
+      ),
+    ];
+    if (!priceIds.length) return null;
+
+    const failed = new Set<string>();
+    let lastError: unknown = null;
+
+    for (const chunk of this.chunk(
+      priceIds,
+      ProcessMeliWebhookNotification.BULK_CHUNK_SIZE,
+    )) {
+      try {
+        const prices = await this.meliHttpClient.get<MeliSalePrice[]>(
+          '/meli/products/sale-prices',
+          { params: { ids: chunk.join(',') } },
+        );
+        await this.catalogRepository.updateSalePrices(
+          Array.isArray(prices) ? prices : [],
+        );
+      } catch (error) {
+        lastError = error;
+        chunk.forEach((itemId) => failed.add(itemId));
+        MeliWebhookLogger.error(
+          `sale prices failed ids=${chunk.length} first=${chunk[0]}`,
+          error,
+        );
+      }
+    }
+
+    return failed.size ? { itemIds: failed, error: lastError } : null;
   }
 
   /**

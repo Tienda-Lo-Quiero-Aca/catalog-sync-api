@@ -20,3 +20,17 @@ export const MELI_REFETCH_TOPICS: ReadonlySet<string> = new Set([
   'items_prices',
   'public_offers',
 ]);
+
+/**
+ * Topics que ademas obligan a pedir el precio que paga el comprador
+ * (/meli/products/sale-prices). /items trae el precio de lista aunque la
+ * publicacion este en una campania de la Central de Promociones: el
+ * 23/12/2026, de 25 publicaciones participando, ninguna traia la promo.
+ *
+ * Solo estos dos y no `items`: son el 6% de los avisos, y pedirlo en todos
+ * duplicaba las llamadas a Mercado Libre.
+ */
+export const MELI_PRICE_TOPICS: ReadonlySet<string> = new Set([
+  'items_prices',
+  'public_offers',
+]);

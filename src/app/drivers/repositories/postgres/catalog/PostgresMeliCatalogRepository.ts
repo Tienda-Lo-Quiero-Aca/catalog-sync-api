@@ -6,6 +6,7 @@ import {
   MeliBulkProduct,
   MeliBulkProductAttribute,
   MeliBulkProductVariation,
+  MeliSalePrice,
   VisitsRefreshTiers,
   UpsertProductsOptions,
 } from 'src/core/adapters/postgres/catalog/IUpsertMeliCatalogRepository';
@@ -522,6 +523,46 @@ export class PostgresMeliCatalogRepository implements IUpsertMeliCatalogReposito
       `detected changes=${changes.length} saved=${rows.length}`,
     );
     await notifyClassicPriceChanges(changes);
+  }
+
+  /**
+   * Una sola sentencia para todo el lote. sale_price_synced_at es cuando se
+   * leyo de Mercado Libre, no cuando cambio: dice que tan fresco es el dato.
+   *
+   * Requiere las columnas antes del deploy (ver docs/tecnico.md).
+   */
+  async updateSalePrices(prices: MeliSalePrice[]): Promise<void> {
+    if (!prices.length) return;
+
+    await this.pool.query(
+      `
+      UPDATE meli_items AS i
+      SET
+        sale_price = p.amount,
+        sale_regular_price = p.regular_amount,
+        sale_promotion_id = p.promotion_id,
+        sale_promotion_type = p.promotion_type,
+        sale_campaign_id = p.campaign_id,
+        sale_price_synced_at = now()
+      FROM unnest(
+        $1::text[],
+        $2::numeric[],
+        $3::numeric[],
+        $4::text[],
+        $5::text[],
+        $6::text[]
+      ) AS p(item_id, amount, regular_amount, promotion_id, promotion_type, campaign_id)
+      WHERE i.item_id = p.item_id
+      `,
+      [
+        prices.map((price) => price.id),
+        prices.map((price) => price.amount),
+        prices.map((price) => price.regularAmount),
+        prices.map((price) => price.promotionId),
+        prices.map((price) => price.promotionType),
+        prices.map((price) => price.campaignId),
+      ],
+    );
   }
 
   async findItemIdsWithDescription(itemIds: string[]): Promise<Set<string>> {

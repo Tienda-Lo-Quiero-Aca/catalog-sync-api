@@ -436,7 +436,7 @@ Lo llama Mercado Libre. Responde `200` siempre que el cuerpo traiga `topic` y `r
 { "status": "queued", "job_id": "meli-webhook-items-..." }
 ```
 
-Si la publicación ya está esperando en la cola, el aviso no se repite y `job_id` es el del que ya esperaba: al procesarlo se relee la publicación completa, así que alcanza con uno.
+Si la publicación ya está esperando en la cola, el aviso no se repite y `job_id` es el del que ya esperaba: al procesarlo se relee la publicación completa, así que alcanza con uno. Los avisos de precio (`items_prices`, `public_offers`) se cuentan aparte, porque además piden lo que paga el comprador: una publicación puede tener como mucho dos avisos en espera, uno general y uno de precio.
 
 Si falta alguno de los dos campos, `400 topic is required` o `400 resource is required`.
 

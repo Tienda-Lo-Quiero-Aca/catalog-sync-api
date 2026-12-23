@@ -6,7 +6,10 @@ import {
 } from 'src/app/drivers/repositories/processBull/webhooks/MeliWebhook.queue';
 import { MeliWebhookLogger } from 'src/app/drivers/repositories/processBull/webhooks/MeliWebhook.logger';
 import { extractMeliItemId } from 'src/core/entitis/mercadolibre-api/MeliItemId';
-import { MELI_REFETCH_TOPICS } from 'src/core/entitis/mercadolibre-api/MeliWebhookTopics';
+import {
+  MELI_PRICE_TOPICS,
+  MELI_REFETCH_TOPICS,
+} from 'src/core/entitis/mercadolibre-api/MeliWebhookTopics';
 
 import { QUEUE_RETENTION } from 'src/app/drivers/repositories/processBull/queue.retention';
 
@@ -65,14 +68,23 @@ export class MeliWebhookService {
         /**
          * Una publicacion que ya espera no vuelve a entrar. El job no lleva el
          * dato nuevo, solo dice "relee esta publicacion", asi que con uno en
-         * espera alcanza para todos los avisos y topics del mismo MLA. El
-         * 16/12/2026 eran 2,13 millones de avisos para 967.703 publicaciones.
+         * espera alcanza para todos los avisos del mismo MLA. El 16/12/2026
+         * eran 2,13 millones de avisos para 967.703 publicaciones.
+         *
+         * Los avisos de precio llevan su propia marca: ademas de releer la
+         * publicacion piden el precio que paga el comprador. Con una sola
+         * marca, un aviso de promo que llegaba con uno de stock en espera se
+         * descartaba y la promo no se pedia nunca. Asi una publicacion tiene
+         * como mucho dos jobs en espera: uno general y uno de precio.
          *
          * BullMQ devuelve el job que ya esperaba: `job_id` puede ser el de un
          * aviso anterior.
          */
         ...(itemId && {
-          deduplication: { id: itemId, ttl: WAITING_MARK_TTL_MS },
+          deduplication: {
+            id: MELI_PRICE_TOPICS.has(topic) ? `${itemId}:price` : itemId,
+            ttl: WAITING_MARK_TTL_MS,
+          },
         }),
         attempts: 8,
         backoff: {
