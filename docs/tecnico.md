@@ -39,7 +39,7 @@ Los interactors reciben sus dependencias por interfaz, así que se pueden probar
 
 | Tabla | Qué guarda |
 |---|---|
-| `meli_items` | Una fila por publicación: precio, stock, estado, SKU, fechas, y el payload crudo. |
+| `meli_items` | Una fila por publicación: precio, stock, estado, SKU, fechas, y el payload crudo. Las columnas `sale_*` tienen lo que paga el comprador (ver abajo). |
 | `meli_item_details` | Descripción, atributos, imágenes, variaciones, envío, etiquetas y promociones. |
 | `meli_item_attributes`, `meli_item_pictures`, `meli_item_variations` | Desglose relacional de lo anterior. |
 | `meli_item_visits_current` | Último valor de visitas de cada publicación. |
@@ -51,6 +51,31 @@ Los interactors reciben sus dependencias por interfaz, así que se pueden probar
 | `analytics.product_performance` | Vista materializada que cruza catálogo, visitas y ventas. |
 
 La vista materializada la refresca `pg_cron` cada 30 minutos, con el job `refresh-product-performance`. Es la razón por la que `performance` puede estar media hora atrás mientras `lookup` está al día.
+
+### Lo que paga el comprador (`sale_*`)
+
+`price` y `original_price` son los de `/items`, que trae el precio de lista aunque la publicación esté en una campaña. Lo que paga el comprador sale de `GET /meli/products/sale-prices` del proxy (`/items/{id}/sale_price?context=channel_marketplace` en Mercado Libre) y se pide **solo en los avisos `items_prices` y `public_offers`**.
+
+| Columna | Qué es |
+|---|---|
+| `sale_price` | Lo que paga el comprador. Sin promoción, igual al precio de lista. |
+| `sale_regular_price` | El precio "antes" que muestra Mercado Libre; `null` sin promoción. No siempre coincide con `price`. |
+| `sale_promotion_id`, `sale_promotion_type`, `sale_campaign_id` | Qué promoción lo explica (por ejemplo `OFFER-MLA…`, `campaign`, `P-MLA18325002`); `null` sin promoción. |
+| `sale_price_synced_at` | Cuándo se leyó de Mercado Libre. `null`: nunca llegó un aviso de precio para esa publicación. |
+
+Las columnas se crean a mano antes del primer deploy que las usa:
+
+```sql
+ALTER TABLE meli_items
+  ADD COLUMN IF NOT EXISTS sale_price numeric,
+  ADD COLUMN IF NOT EXISTS sale_regular_price numeric,
+  ADD COLUMN IF NOT EXISTS sale_promotion_id text,
+  ADD COLUMN IF NOT EXISTS sale_promotion_type text,
+  ADD COLUMN IF NOT EXISTS sale_campaign_id text,
+  ADD COLUMN IF NOT EXISTS sale_price_synced_at timestamptz;
+```
+
+Sin ellas, los avisos de precio fallan y se reintentan; los de stock y estado siguen funcionando, porque el guardado del precio va aparte.
 
 ### Dos cosas que hay que saber de la escritura
 
@@ -181,6 +206,7 @@ Las que no tienen default son obligatorias.
 | `MELI_WEBHOOK_WORKER_CONCURRENCY` | `200` | Notificaciones en paralelo. |
 | `MELI_WEBHOOK_BATCH_SIZE` | `100` | Notificaciones por tanda. |
 | `MELI_WEBHOOK_BATCH_WAIT_MS` | `400` | Cuánto espera una tanda incompleta. |
+| `MELI_WEBHOOK_SALE_PRICES` | encendido | En los avisos de precio, pedir lo que paga el comprador. `false` vuelve a releer solo `/items`. |
 
 ### Visitas
 

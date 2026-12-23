@@ -82,7 +82,7 @@ describe('MeliWebhookService · una publicacion que ya espera no se repite', () 
     service = new MeliWebhookService();
   });
 
-  it('usa la misma marca para todos los topics del mismo MLA', async () => {
+  it('los avisos de precio llevan su propia marca, para que uno de stock en espera no los descarte', async () => {
     for (const [topic, resource] of [
       ['items', '/items/MLA1775869553'],
       ['items_prices', '/items/MLA1775869553/prices'],
@@ -92,7 +92,11 @@ describe('MeliWebhookService · una publicacion que ya espera no se repite', () 
     }
 
     const marks = [0, 1, 2].map((call) => optionsOf(call).deduplication?.id);
-    expect(marks).toEqual(Array(3).fill('MLA1775869553'));
+    expect(marks).toEqual([
+      'MLA1775869553',
+      'MLA1775869553:price',
+      'MLA1775869553:price',
+    ]);
   });
 
   it('la marca vence, para que una huerfana no bloquee la publicacion', async () => {

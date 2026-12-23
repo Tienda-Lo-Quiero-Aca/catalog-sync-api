@@ -133,11 +133,33 @@ export type UpsertProductsOptions = {
   keepDescriptionFor?: ReadonlySet<string>;
 };
 
+/**
+ * Lo que paga el comprador, de /meli/products/sale-prices. Sin promocion,
+ * regularAmount y los datos de la promocion vienen en null y amount es el
+ * precio de lista.
+ */
+export type MeliSalePrice = {
+  id: string;
+  amount: number;
+  regularAmount: number | null;
+  currency: string | null;
+  promotionId: string | null;
+  promotionType: string | null;
+  campaignId: string | null;
+  referenceDate: string | null;
+};
+
 export interface IUpsertMeliCatalogRepository {
   upsertProducts(
     products: MeliBulkProduct[],
     options?: UpsertProductsOptions,
   ): Promise<void>;
+  /**
+   * Guarda el precio que paga el comprador en las columnas sale_* de
+   * meli_items. No toca price ni original_price, que siguen siendo los de
+   * /items (precio de lista).
+   */
+  updateSalePrices(prices: MeliSalePrice[]): Promise<void>;
   /** De estos item ids, los que ya tienen descripcion guardada. */
   findItemIdsWithDescription(itemIds: string[]): Promise<Set<string>>;
   findItemsBySkus(skus: string[]): Promise<

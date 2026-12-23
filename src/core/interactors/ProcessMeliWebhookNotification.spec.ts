@@ -41,6 +41,7 @@ const { ProcessMeliWebhookNotification } =
   require('./ProcessMeliWebhookNotification') as typeof import('./ProcessMeliWebhookNotification');
 
 type Product = { id: string; seller_id?: number; soldQuantity?: number };
+type SalePrice = { id: string; amount: number; regularAmount: number | null };
 
 /** Una notificacion de las que manda Mercado Libre. */
 const notification = (itemId: string) =>
@@ -53,13 +54,17 @@ const notification = (itemId: string) =>
 function build(
   responses: Record<string, Product[] | Error>,
   withDescription: string[] | Error = [],
+  salePrices: Record<string, SalePrice[] | Error> = {},
 ) {
   const upserted: Product[] = [];
   const httpClient = {
     get: jest.fn(
-      async (_path: string, config?: { params?: { ids: string } }) => {
+      async (path: string, config?: { params?: { ids: string } }) => {
         const ids = (config?.params?.ids ?? '').split(',');
-        const answer = responses[ids[0]];
+        const answer =
+          path === '/meli/products/sale-prices'
+            ? salePrices[ids[0]]
+            : responses[ids[0]];
         if (answer instanceof Error) throw answer;
         return answer ?? [];
       },
@@ -70,6 +75,9 @@ function build(
     upsertProducts: jest.fn(async (...args: [Product[], unknown?]) => {
       upserted.push(...args[0]);
     }),
+    updateSalePrices: jest.fn<Promise<void>, [SalePrice[]]>(() =>
+      Promise.resolve(),
+    ),
     findItemIdsWithDescription: jest.fn(() =>
       withDescription instanceof Error
         ? Promise.reject(withDescription)
@@ -221,5 +229,127 @@ describe('ProcessMeliWebhookNotification · descripcion solo para items nuevos',
       keepDescriptionFor: Set<string>;
     };
     expect(options.keepDescriptionFor.size).toBe(0);
+  });
+});
+
+describe('ProcessMeliWebhookNotification · precio que paga el comprador', () => {
+  const priceNotification = (itemId: string) =>
+    ({
+      topic: 'items_prices',
+      resource: `/items/${itemId}/prices`,
+      user_id: 1,
+    }) as never;
+  const offerNotification = (itemId: string) =>
+    ({
+      topic: 'public_offers',
+      resource: `/seller-promotions/offers/OFFER-${itemId}-1`,
+      user_id: 1,
+    }) as never;
+  const salePriceCalls = (httpClient: { get: jest.Mock }) =>
+    httpClient.get.mock.calls
+      .filter(([path]) => path === '/meli/products/sale-prices')
+      .map(([, config]) => (config as { params: { ids: string } }).params.ids);
+  const bulk = {
+    MLA1: [{ id: 'MLA1' }, { id: 'MLA2' }],
+    MLA3: [{ id: 'MLA3' }, { id: 'MLA4' }],
+  };
+
+  it('lo pide solo para los avisos de precio o promo, y lo guarda', async () => {
+    const promo = { id: 'MLA2', amount: 90, regularAmount: 100 };
+    const { interactor, httpClient, repository } = build(bulk, [], {
+      MLA2: [promo, { id: 'MLA3', amount: 50, regularAmount: null }],
+    });
+
+    const settled = await Promise.allSettled([
+      interactor.execute(notification('MLA1')),
+      interactor.execute(priceNotification('MLA2')),
+      interactor.execute(offerNotification('MLA3')),
+      interactor.execute(notification('MLA4')),
+    ]);
+
+    expect(settled.map((r) => r.status)).toEqual(Array(4).fill('fulfilled'));
+    expect(salePriceCalls(httpClient)).toEqual(['MLA2,MLA3']);
+    expect(repository.updateSalePrices).toHaveBeenCalledWith([
+      promo,
+      { id: 'MLA3', amount: 50, regularAmount: null },
+    ]);
+  });
+
+  it('no lo pide en un lote solo de avisos items', async () => {
+    const { interactor, httpClient, repository } = build(bulk);
+
+    await run(interactor, ['MLA1', 'MLA2', 'MLA3', 'MLA4']);
+
+    expect(salePriceCalls(httpClient)).toEqual([]);
+    expect(repository.updateSalePrices).not.toHaveBeenCalled();
+  });
+
+  it('si falla, reintenta solo el aviso de precio: el de stock del mismo MLA ya quedo guardado', async () => {
+    // Tres MLAs distintos: los chunks de 2 son [MLA1, MLA3] y [MLA4]
+    const { interactor, upserted } = build(
+      { MLA1: [{ id: 'MLA1' }, { id: 'MLA3' }], MLA4: [{ id: 'MLA4' }] },
+      [],
+      { MLA1: new Error('502 Bad Gateway') },
+    );
+
+    const settled = await Promise.allSettled([
+      interactor.execute(notification('MLA1')),
+      interactor.execute(priceNotification('MLA1')),
+      interactor.execute(notification('MLA3')),
+      interactor.execute(notification('MLA4')),
+    ]);
+
+    expect(settled.map((r) => r.status)).toEqual([
+      'fulfilled',
+      'rejected',
+      'fulfilled',
+      'fulfilled',
+    ]);
+    expect(upserted.map((p) => p.id)).toContain('MLA1');
+  });
+
+  it('si falla el guardado, tambien se reintenta el aviso de precio', async () => {
+    const { interactor, repository } = build(bulk, [], {
+      MLA2: [{ id: 'MLA2', amount: 90, regularAmount: 100 }],
+    });
+    repository.updateSalePrices.mockRejectedValueOnce(
+      new Error('column "sale_price" does not exist'),
+    );
+
+    const settled = await Promise.allSettled([
+      interactor.execute(notification('MLA1')),
+      interactor.execute(priceNotification('MLA2')),
+      interactor.execute(notification('MLA3')),
+      interactor.execute(notification('MLA4')),
+    ]);
+
+    expect(settled.map((r) => r.status)).toEqual([
+      'fulfilled',
+      'rejected',
+      'fulfilled',
+      'fulfilled',
+    ]);
+  });
+
+  it('no lo pide para una publicacion cuyo bulk fallo: ese aviso ya se reintenta entero', async () => {
+    const { interactor, httpClient } = build({
+      MLA1: [{ id: 'MLA1' }, { id: 'MLA2' }],
+      MLA3: new Error('502 Bad Gateway'),
+    });
+
+    const settled = await Promise.allSettled([
+      interactor.execute(notification('MLA1')),
+      interactor.execute(notification('MLA2')),
+      interactor.execute(priceNotification('MLA3')),
+      interactor.execute(notification('MLA4')),
+    ]);
+
+    expect(settled.map((r) => r.status)).toEqual([
+      'fulfilled',
+      'fulfilled',
+      'rejected',
+      'rejected',
+    ]);
+    expect(salePriceCalls(httpClient)).toEqual([]);
   });
 });

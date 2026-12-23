@@ -23,12 +23,15 @@ El servicio sigue un único vendedor de Mercado Libre: el de Tienda Lo Quiero Ac
 | Grupo | Datos |
 |---|---|
 | Identificación | MLA, SKU del vendedor, SKU alternativo, título, marca, permalink |
-| Precio | Precio de venta, precio base, precio tachado, moneda |
+| Precio | Precio de lista, precio base, precio tachado, moneda |
+| Precio para el comprador | Lo que paga el comprador, el precio "antes" de la promoción, y qué promoción y campaña lo explican |
 | Disponibilidad | Stock, cantidad disponible, cantidad vendida, estado |
 | Clasificación | Categoría, dominio, tipo de publicación, condición |
 | Fechas | Creación, última modificación en Mercado Libre, última sincronización nuestra |
 | Detalle | Descripción, atributos, imágenes, variaciones, envío, etiquetas |
 | Promociones | Identificadores de las promociones en las que participa |
+
+**El precio de lista no es necesariamente lo que paga el comprador.** Mercado Libre informa en el detalle de la publicación el precio de lista aunque esté en una campaña de la Central de Promociones: el 23/12/2026, de 25 publicaciones participando, ninguna traía la promo. Lo que paga el comprador se guarda aparte, en las columnas `sale_*`, y se pide solo cuando llega un aviso de precio o promoción (ver abajo). Una publicación que nunca recibió uno de esos avisos tiene esas columnas vacías.
 
 Hay dos campos propios que no vienen de Mercado Libre y sirven para detectar cambios de precio: **cuándo cambió el precio por última vez** y **cuándo cambió el precio tachado por última vez**. Se actualizan solo cuando el valor nuevo es distinto del guardado, así que sirven para responder "¿cuándo entró en promoción?".
 
@@ -43,6 +46,8 @@ De todos los avisos que manda Mercado Libre, el servicio actúa sobre tres:
 | `items` | Cambió algo de la publicación: precio, stock, título, estado. |
 | `items_prices` | Cambió el precio de lista. |
 | `public_offers` | La publicación entró o salió de una promoción. |
+
+Con `items_prices` y `public_offers`, además de releer la publicación, el servicio pide **lo que paga el comprador** y el precio "antes" de la promoción, que el detalle de la publicación no trae. Son alrededor del 6% de los avisos, así que eso suma pocas consultas a Mercado Libre. Si esa consulta falla, se reintenta solo el aviso de precio.
 
 El resto se registra y se descarta. `price_suggestion` y `public_candidates`, por ejemplo, son sugerencias e invitaciones de Mercado Libre, no cambios efectivos.
 
